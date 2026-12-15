@@ -1,0 +1,8 @@
+[package]
+name = "rust-tmc2209"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Hardware-agnostic no_std driver for the TMC2209"
+
+[dependencies]
