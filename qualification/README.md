@@ -9,9 +9,9 @@ Status: planned, no functional verdicts yet. Each PR identifies the exact candid
 | TMC-02 | Datagram | Exact bytes for all addresses, register and data boundary cases |
 | TMC-03 | Decoder | All fragmentation boundaries, noise, wrong header/register, CRC failures and recovery |
 | TMC-04 | Transport | Bounded deadline, short/zero reads, partial writes, flush, echo and I/O errors |
-| TMC-05 | Bus | Four addresses, bootstrap, reset, serialized access, turnaround and stale-response recovery; requires TMC-04 transport invariants |
+| TMC-05 | Bus | Four addresses, serialized access, turnaround, stale-response recovery and unconfirmed write-only bootstrap; requires TMC-04 transport invariants; no Ready claim |
 | TMC-06 | Registers | Independent field/address/access audit against chapter 5; reserved bits and reset semantics |
-| TMC-07 | Verified writes | IFCNT wrap, no increment, unexpected increment, uncertain writes and shadow invalidation |
+| TMC-07 | Verified writes | IFCNT wrap, no increment, unexpected increment, uncertain writes, shadow invalidation and complete initialization through Ready |
 | TMC-08 | Physical conversions | Independent numerical oracle, overflow, quantization, units and RMS/peak limits |
 | TMC-09 | Configuration | Inter-register consistency, reset, invalid configuration and both motion modes |
 | TMC-10 | Diagnostics | Status and fault decoding, clear semantics, no false claims of physical measurement |
@@ -35,13 +35,13 @@ OTP register representation and read/default behavior are covered by TMC-06/09; 
 
 ## Cross-layer acceptance scenarios
 
-- A read of register X times out, then B requests X: inject a valid late A reply; no B transaction may begin until proven quiescence, and no A reply may be attributed to B (TMC-03/04/05).
-- Partial request and ambiguous TX completion: verify 63-bit interbyte reset, 12-bit idle recovery, worst-case response/release window, delayed adapter buffers, bounded recovery and Faulted when guarantees are unavailable (TMC-04/05).
-- Initial SENDDELAY at reset, missed bootstrap write, and reset of a single node: no Ready before all nodes are confirmed; rebootstrap after detected reset (TMC-05/07/09).
+- A read of register X times out, then B requests X: inject a valid late A reply with all seven bounded interbyte pauses and delayed delivery through upstream buffers; no B transaction may begin until proven quiescence, and no A reply may be attributed to B (TMC-03/04/05).
+- Partial request and ambiguous TX completion: verify 63-bit interbyte reset, 12-bit idle recovery, worst-case response/release window including G, delayed adapter buffers, bounded recovery and Faulted when guarantees are unavailable (TMC-04/05).
+- Initial SENDDELAY at reset, missed bootstrap write, earliest 8-bit reply, guard before every subsequent emission including same-node writes, initial GSTAT reset flag, reset during IFCNT verification and reset of a single node: no Ready before all nodes are confirmed and final drain completes; rebootstrap after detected reset (TMC-05/07/09/12).
 - Accepted write with lost confirmation, IFCNT wrap/reset, unexpected increment and W1C event between attempts: report uncertainty, invalidate shadows, no blind replay (TMC-07/09/10).
 - Loss of response attribution, reset and read/write-only state: verify per-node epochs and invalidation of every potentially affected shadow (TMC-05/06/07/09).
 
-All above scenarios require zero false successful attribution and zero unintended automatic side-effecting retries. Timing limits must follow the adapter contract and datasheet; target/bench measurements validate that contract. TMC-05 depends on successful TMC-04; TMC-07 depends on TMC-05/06. Before independent execution of each future qualification, freeze the exact reference revision, independent oracle, inputs/fault schedule, observed quantity, expected output and numerical tolerance or explicit pass condition. Record host, target and bench evidence separately.
+All above scenarios require zero false successful attribution and zero unintended automatic side-effecting retries. Timing limits must follow the adapter contract and datasheet; target/bench measurements validate that contract. TMC-05 depends on successful TMC-04; it qualifies raw serialized transactions in an internal test harness and the guarded write-only bootstrap up to an unconfirmed Initializing state, including RX readiness for an 8-bit response and guards after probes. It must not expose ordinary production traffic or claim Ready. TMC-06 supplies typed register semantics. TMC-07 depends on TMC-05/06 and qualifies IFCNT verification, ordered GSTAT acknowledgement and the complete initialization sequence through Ready, including all failure paths. Only TMC-07 may establish a software Ready verdict; TMC-12 validates physical timing assumptions including G, early capture and two-node recovery. TMC-05 timing tests use a bounded simulated transport and do not claim physical validation. Before independent execution of each future qualification, freeze the exact reference revision, independent oracle, inputs/fault schedule, observed quantity, expected output and numerical tolerance or explicit pass condition. Record host, target and bench evidence separately.
 
 ## Foundation commands
 
