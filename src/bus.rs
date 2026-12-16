@@ -487,11 +487,12 @@ impl<U: Uart> Bus<U> {
 
         macro_rules! apply {
             ($stage:ident, $value:expr) => {{
-                self.config_write(address, $value, &mut session).map_err(|error| ApplyError {
-                    stage: Stage::$stage,
-                    confirmed_writes: confirmed,
-                    cause: ApplyCause::Bus(error),
-                })?;
+                self.config_write(address, $value, &mut session)
+                    .map_err(|error| ApplyError {
+                        stage: Stage::$stage,
+                        confirmed_writes: confirmed,
+                        cause: ApplyCause::Bus(error),
+                    })?;
                 confirmed += 1;
             }};
         }
@@ -510,7 +511,9 @@ impl<U: Uart> Bus<U> {
         apply!(Coolstep, config.coolconf);
         apply!(FinalChopper, config.chopconf);
         self.config_pins(address, &mut session, Stage::FinalCheck, confirmed)?;
-        Ok(AppliedConfig { confirmed_writes: confirmed })
+        Ok(AppliedConfig {
+            confirmed_writes: confirmed,
+        })
     }
 
     fn config_pins(
@@ -537,7 +540,11 @@ impl<U: Uart> Bus<U> {
         if confirmed_writes != 0 {
             self.invalidate();
         }
-        Err(ApplyError { stage, confirmed_writes, cause })
+        Err(ApplyError {
+            stage,
+            confirmed_writes,
+            cause,
+        })
     }
 
     fn config_write<W: Writable>(
@@ -1459,14 +1466,21 @@ mod verified_tests {
             microsteps: 16,
             interpolate: true,
             reverse: false,
-            chopper: ChopperMode::StealthChop { upper_step_millihz: None },
-            motion: MotionMode::StepDir { double_edge: false, filter: true },
+            chopper: ChopperMode::StealthChop {
+                upper_step_millihz: None,
+            },
+            motion: MotionMode::StepDir {
+                double_edge: false,
+                filter: true,
+            },
             powerdown_min_microseconds: 50_000,
             hold_delay_min_microseconds: 0,
             chopconf: Chopconf::from_write(0x10010053).unwrap(),
             pwmconf: Pwmconf::from_write(0xc10d0024).unwrap(),
             stall: None,
-        }.prepare().unwrap()
+        }
+        .prepare()
+        .unwrap()
     }
 
     #[test]
@@ -1478,14 +1492,30 @@ mod verified_tests {
         bus.initialize(budget()).unwrap();
         let other = bus.shadow(Address::new(1).unwrap(), 3);
         let config = motor_config();
-        assert_eq!(bus.apply_config(address, &config, budget()), Ok(AppliedConfig { confirmed_writes: 13 }));
+        assert_eq!(
+            bus.apply_config(address, &config, budget()),
+            Ok(AppliedConfig {
+                confirmed_writes: 13
+            })
+        );
         assert_eq!(bus.state(), State::Ready);
         assert_eq!(bus.shadow(Address::new(1).unwrap(), 3), other);
-        assert_eq!(bus.shadow(address, 0x6c).unwrap().accepted.unwrap().value, config.chopconf().raw());
+        assert_eq!(
+            bus.shadow(address, 0x6c).unwrap().accepted.unwrap().value,
+            config.chopconf().raw()
+        );
         let model = bus.transport.into_inner();
-        let writes: Vec<_> = model.frames.iter().filter(|frame| frame.0 == 0 && frame.1 & 0x80 != 0).copied().collect();
+        let writes: Vec<_> = model
+            .frames
+            .iter()
+            .filter(|frame| frame.0 == 0 && frame.1 & 0x80 != 0)
+            .copied()
+            .collect();
         let actual: Vec<_> = writes[3..].iter().map(|frame| frame.1).collect();
-        assert_eq!(actual, [0xa2, 0xec, 0xc2, 0x94, 0x80, 0x90, 0x91, 0xf0, 0x93, 0xc0, 0x94, 0xc2, 0xec]);
+        assert_eq!(
+            actual,
+            [0xa2, 0xec, 0xc2, 0x94, 0x80, 0x90, 0x91, 0xf0, 0x93, 0xc0, 0x94, 0xc2, 0xec]
+        );
         assert_eq!(writes[3].2, 0);
         assert_eq!(writes[4].2 & 15, 0);
         assert_eq!(writes.last().unwrap().2, config.chopconf().raw());
@@ -1497,21 +1527,48 @@ mod verified_tests {
         let address = Address::new(0).unwrap();
         let mut bus = make(Model::default());
         let config = motor_config();
-        assert!(matches!(bus.apply_config(address, &config, budget()), Err(ApplyError { stage: Stage::Preflight, confirmed_writes: 0, cause: ApplyCause::Bus(BusError::State) })));
+        assert!(matches!(
+            bus.apply_config(address, &config, budget()),
+            Err(ApplyError {
+                stage: Stage::Preflight,
+                confirmed_writes: 0,
+                cause: ApplyCause::Bus(BusError::State)
+            })
+        ));
         bus.initialize(budget()).unwrap();
-        assert!(matches!(bus.apply_config(address, &config, budget()), Err(ApplyError { stage: Stage::Preflight, confirmed_writes: 0, cause: ApplyCause::EnablePinActive })));
+        assert!(matches!(
+            bus.apply_config(address, &config, budget()),
+            Err(ApplyError {
+                stage: Stage::Preflight,
+                confirmed_writes: 0,
+                cause: ApplyCause::EnablePinActive
+            })
+        ));
         assert_eq!(bus.state(), State::Ready);
         assert_eq!(bus.transport.into_inner().counter[0], 3);
 
-        let mut model = Model { drop_write: Some(0x10), ..Model::default() };
+        let mut model = Model {
+            drop_write: Some(0x10),
+            ..Model::default()
+        };
         model.words[0][6] = 1;
         let mut bus = make(model);
         bus.initialize(budget()).unwrap();
-        assert!(matches!(bus.apply_config(address, &config, budget()), Err(ApplyError { stage: Stage::Current, confirmed_writes: 5, cause: ApplyCause::Bus(BusError::UncertainWrite(WriteFailure::CounterDelta { .. })) })));
+        assert!(matches!(
+            bus.apply_config(address, &config, budget()),
+            Err(ApplyError {
+                stage: Stage::Current,
+                confirmed_writes: 5,
+                cause: ApplyCause::Bus(BusError::UncertainWrite(WriteFailure::CounterDelta { .. }))
+            })
+        ));
         assert_eq!(bus.state(), State::Recovering);
         assert_eq!(bus.shadow(address, 0).unwrap().accepted, None);
         let model = bus.transport.into_inner();
-        assert_eq!(model.frames.iter().filter(|frame| frame.1 == 0x90).count(), 1);
+        assert_eq!(
+            model.frames.iter().filter(|frame| frame.1 == 0x90).count(),
+            1
+        );
         assert!(!model.frames.iter().any(|frame| frame.1 == 0x91));
     }
 
@@ -1522,9 +1579,24 @@ mod verified_tests {
         model.words[0][6] = 1;
         let mut bus = make(model);
         bus.initialize(budget()).unwrap();
-        let error = bus.apply_config(address, &motor_config(), Budget { total_polls: 2_000, ..budget() }).unwrap_err();
+        let error = bus
+            .apply_config(
+                address,
+                &motor_config(),
+                Budget {
+                    total_polls: 2_000,
+                    ..budget()
+                },
+            )
+            .unwrap_err();
         assert!(error.confirmed_writes < 13);
         assert_eq!(bus.state(), State::Recovering);
-        assert!(matches!(error.cause, ApplyCause::Bus(BusError::Transport(Error::PollBudget) | BusError::UncertainWrite(WriteFailure::Transport(Error::PollBudget)))));
+        assert!(matches!(
+            error.cause,
+            ApplyCause::Bus(
+                BusError::Transport(Error::PollBudget)
+                    | BusError::UncertainWrite(WriteFailure::Transport(Error::PollBudget))
+            )
+        ));
     }
 }

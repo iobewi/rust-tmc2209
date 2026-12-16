@@ -7,8 +7,8 @@ use crate::{
         microsteps, timing, ConversionError, Ratio,
     },
     registers::{
-        Chopconf, Coolconf, Gconf, IholdIrun, Pwmconf, RegisterError, Sgthrs,
-        Tcoolthrs, Tpowerdown, Tpwmthrs, Vactual,
+        Chopconf, Coolconf, Gconf, IholdIrun, Pwmconf, RegisterError, Sgthrs, Tcoolthrs,
+        Tpowerdown, Tpwmthrs, Vactual,
     },
 };
 
@@ -109,20 +109,48 @@ pub struct PreparedConfig {
 }
 
 impl PreparedConfig {
-    pub const fn run(self) -> CurrentSetting { self.run }
-    pub const fn hold(self) -> CurrentSetting { self.hold }
-    pub const fn motion(self) -> MotionMode { self.motion }
-    pub const fn gconf(self) -> Gconf { self.gconf }
-    pub const fn chopconf(self) -> Chopconf { self.chopconf }
-    pub const fn pwmconf(self) -> Pwmconf { self.pwmconf }
-    pub const fn current(self) -> IholdIrun { self.current }
-    pub const fn powerdown(self) -> Tpowerdown { self.powerdown }
-    pub const fn tpwmthrs(self) -> Tpwmthrs { self.tpwmthrs }
-    pub const fn tcoolthrs(self) -> Tcoolthrs { self.tcoolthrs }
-    pub const fn sgthrs(self) -> Sgthrs { self.sgthrs }
-    pub const fn coolconf(self) -> Coolconf { self.coolconf }
-    pub const fn powerdown_microseconds(self) -> Ratio { self.powerdown_delay }
-    pub const fn hold_delay_microseconds(self) -> Ratio { self.hold_delay }
+    pub const fn run(self) -> CurrentSetting {
+        self.run
+    }
+    pub const fn hold(self) -> CurrentSetting {
+        self.hold
+    }
+    pub const fn motion(self) -> MotionMode {
+        self.motion
+    }
+    pub const fn gconf(self) -> Gconf {
+        self.gconf
+    }
+    pub const fn chopconf(self) -> Chopconf {
+        self.chopconf
+    }
+    pub const fn pwmconf(self) -> Pwmconf {
+        self.pwmconf
+    }
+    pub const fn current(self) -> IholdIrun {
+        self.current
+    }
+    pub const fn powerdown(self) -> Tpowerdown {
+        self.powerdown
+    }
+    pub const fn tpwmthrs(self) -> Tpwmthrs {
+        self.tpwmthrs
+    }
+    pub const fn tcoolthrs(self) -> Tcoolthrs {
+        self.tcoolthrs
+    }
+    pub const fn sgthrs(self) -> Sgthrs {
+        self.sgthrs
+    }
+    pub const fn coolconf(self) -> Coolconf {
+        self.coolconf
+    }
+    pub const fn powerdown_microseconds(self) -> Ratio {
+        self.powerdown_delay
+    }
+    pub const fn hold_delay_microseconds(self) -> Ratio {
+        self.hold_delay
+    }
 }
 
 impl MotorConfig {
@@ -139,9 +167,13 @@ impl MotorConfig {
         let hold = model.rms_limit(self.hold_rms_microamps)?;
         let mres = microsteps::to_mres(self.microsteps)?;
         let powerdown = timing::powerdown_at_least(self.powerdown_min_microseconds, self.clock_hz)?;
-        let hold_delay = timing::hold_delay_at_least(self.hold_delay_min_microseconds, self.clock_hz)?;
+        let hold_delay =
+            timing::hold_delay_at_least(self.hold_delay_min_microseconds, self.clock_hz)?;
         let (double_edge, filter) = match self.motion {
-            MotionMode::StepDir { double_edge, filter } => (double_edge, filter),
+            MotionMode::StepDir {
+                double_edge,
+                filter,
+            } => (double_edge, filter),
             MotionMode::InternalVelocity => (false, false),
         };
         if double_edge && filter {
@@ -180,7 +212,8 @@ impl MotorConfig {
                     return Err(ConfigError::StallMode);
                 }
                 stall.coolconf.write_bits()?;
-                let lower = timing::threshold(stall.lower_step_millihz, self.clock_hz, self.microsteps)?;
+                let lower =
+                    timing::threshold(stall.lower_step_millihz, self.clock_hz, self.microsteps)?;
                 if lower <= pwm_threshold {
                     return Err(ConfigError::EmptyStallWindow);
                 }
@@ -190,18 +223,29 @@ impl MotorConfig {
                         return Err(ConfigError::CoolstepCurrent);
                     }
                 }
-                (lower, Sgthrs::from_write(u32::from(stall.sensitivity))?, stall.coolconf)
+                (
+                    lower,
+                    Sgthrs::from_write(u32::from(stall.sensitivity))?,
+                    stall.coolconf,
+                )
             }
         };
         let gconf = Gconf::from_write(0)?
-            .with_i_scale_analog(u32::from(matches!(self.reference, Reference::AnalogMicrovolts(_))))?
+            .with_i_scale_analog(u32::from(matches!(
+                self.reference,
+                Reference::AnalogMicrovolts(_)
+            )))?
             .with_en_spreadcycle(u32::from(spread))?
             .with_shaft(u32::from(self.reverse))?
             .with_pdn_disable(1)?
             .with_mstep_reg_select(1)?
             .with_multistep_filt(u32::from(filter))?
-            .with_index_step(u32::from(matches!(self.motion, MotionMode::InternalVelocity)))?;
-        let chopconf = self.chopconf
+            .with_index_step(u32::from(matches!(
+                self.motion,
+                MotionMode::InternalVelocity
+            )))?;
+        let chopconf = self
+            .chopconf
             .with_vsense(u32::from(self.vsense.bit()))?
             .with_mres(u32::from(mres))?
             .with_intpol(u32::from(self.interpolate))?

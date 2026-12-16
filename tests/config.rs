@@ -15,8 +15,13 @@ fn config() -> MotorConfig {
         microsteps: 16,
         interpolate: true,
         reverse: false,
-        chopper: ChopperMode::StealthChop { upper_step_millihz: Some(2_000_000) },
-        motion: MotionMode::StepDir { double_edge: false, filter: true },
+        chopper: ChopperMode::StealthChop {
+            upper_step_millihz: Some(2_000_000),
+        },
+        motion: MotionMode::StepDir {
+            double_edge: false,
+            filter: true,
+        },
         powerdown_min_microseconds: 50_000,
         hold_delay_min_microseconds: 25_000,
         chopconf: Chopconf::from_write(0x10010053).unwrap(),
@@ -65,7 +70,10 @@ fn reject_inconsistent_configuration() {
     input.hold_rms_microamps = 900_001;
     assert_eq!(input.prepare(), Err(ConfigError::HoldAboveRun));
     input = config();
-    input.motion = MotionMode::StepDir { double_edge: true, filter: true };
+    input.motion = MotionMode::StepDir {
+        double_edge: true,
+        filter: true,
+    };
     assert_eq!(input.prepare(), Err(ConfigError::IncompatibleStepFilter));
     input = config();
     input.powerdown_min_microseconds = 0;
