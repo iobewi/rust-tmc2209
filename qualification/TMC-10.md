@@ -31,3 +31,6 @@ No exhaustive replay of historical oracle campaigns required.
 Run foundation commands and all permanent tests; both CI runs green.
 Record exact SHA, independent expected results and PASS/FAIL/BLOCKED.
 Do not modify or merge candidate during qualification.
+
+Expected 64 runtime tests (56 historical, 5 diagnostic decode and 3
+acquisition tests) and one historical compile-fail doctest.

@@ -1121,6 +1121,7 @@ mod verified_tests {
         spread: bool,
         reset_earlier_on_node1: bool,
         tx_fault: Option<bool>,
+        diagnostic_fault: Option<(u8, bool)>,
     }
 
     impl Default for Model {
@@ -1144,6 +1145,7 @@ mod verified_tests {
                 spread: false,
                 reset_earlier_on_node1: false,
                 tx_fault: None,
+                diagnostic_fault: None,
             }
         }
     }
@@ -1217,6 +1219,15 @@ mod verified_tests {
                 self.rx = [5, 255, register, a, b, c, d, 0];
                 self.rx[7] = crc8(&self.rx[..7]);
                 self.offset = 0;
+                if let Some((target, reset)) = self.diagnostic_fault {
+                    if register == target {
+                        if reset {
+                            self.status[node] |= 1;
+                        } else {
+                            self.rx[7] ^= 1;
+                        }
+                    }
+                }
             }
             Ok(bytes.len())
         }
@@ -1699,5 +1710,84 @@ mod verified_tests {
         let model = bus.transport.into_inner();
         assert_eq!(model.counter[0], 5);
         assert!(!model.frames.iter().any(|frame| frame.1 == 0xc2));
+    }
+
+    #[test]
+    fn diagnostic_acquisition_order_and_evidence() {
+        let address = Address::new(0).unwrap();
+        let other = Address::new(1).unwrap();
+        let mut model = Model::default();
+        model.words[0][0x6f] = 0x401f0001;
+        model.words[0][6] = 0x21000001;
+        model.words[0][0x41] = 510;
+        let mut bus = make(model);
+        bus.initialize(budget()).unwrap();
+        let other_shadow = bus.shadow(other, 3);
+        let snapshot = bus.diagnostics(address, budget()).unwrap();
+        assert_eq!(snapshot.address(), address);
+        assert_eq!(snapshot.epoch(), bus.epoch);
+        assert_eq!(snapshot.sequence(), bus.sequence);
+        assert_eq!(snapshot.raw().driver.raw(), 0x401f0001);
+        assert_eq!(snapshot.raw().pins.raw(), 0x21000001);
+        assert_eq!(snapshot.raw().stall.value(), 510);
+        assert_eq!(bus.shadow(other, 3), other_shadow);
+        for register in [1, 0x6f, 6, 0x41, 0x12, 0x6a, 0x6b, 0x71, 0x72] {
+            let sample = bus.shadow(address, register).unwrap().observed.unwrap();
+            assert_eq!(sample.epoch, snapshot.epoch());
+            assert_eq!(sample.sequence, snapshot.sequence());
+        }
+        let model = bus.transport.into_inner();
+        let actual: Vec<_> = model.frames[model.frames.len() - 10..]
+            .iter()
+            .map(|frame| (frame.0, frame.1))
+            .collect();
+        assert_eq!(
+            actual,
+            [(0, 1), (0, 0x6f), (0, 6), (0, 0x41), (0, 0x12),
+             (0, 0x6a), (0, 0x6b), (0, 0x71), (0, 0x72), (0, 1)]
+        );
+        assert_eq!(model.counter[0], 3);
+        assert_eq!(model.counter[1], 3);
+    }
+
+    #[test]
+    fn diagnostics_abort_without_publishing() {
+        let address = Address::new(0).unwrap();
+        for reset in [false, true] {
+            let mut bus = make(Model {
+                diagnostic_fault: Some((0x41, reset)),
+                ..Model::default()
+            });
+            assert_eq!(bus.diagnostics(address, budget()), Err(BusError::State));
+            bus.initialize(budget()).unwrap();
+            let result = bus.diagnostics(address, budget());
+            if reset {
+                assert_eq!(result, Err(BusError::ResetDetected(address)));
+            } else {
+                assert!(matches!(result, Err(BusError::Decode(_))));
+            }
+            assert_eq!(bus.state(), State::Recovering);
+            assert_eq!(bus.shadow(address, 0x6f).unwrap().observed, None);
+            assert_eq!(bus.shadow(address, 3).unwrap().accepted, None);
+            let model = bus.transport.into_inner();
+            assert_eq!(model.counter[0], 3);
+            assert_eq!(model.frames.last().unwrap().1, if reset { 1 } else { 0x41 });
+        }
+    }
+
+    #[test]
+    fn diagnostics_cumulative_budget() {
+        let address = Address::new(0).unwrap();
+        let mut bus = make(Model::default());
+        bus.initialize(budget()).unwrap();
+        assert_eq!(
+            bus.diagnostics(address, Budget { total_polls: 500, ..budget() }),
+            Err(BusError::Transport(Error::PollBudget))
+        );
+        assert_eq!(bus.state(), State::Recovering);
+        assert_eq!(bus.shadow(address, 0x6f).unwrap().observed, None);
+        let model = bus.transport.into_inner();
+        assert_eq!(model.counter[0], 3);
+        assert!(!model.frames.iter().any(|frame| frame.1 == 0x72));
     }
 }
