@@ -6,7 +6,7 @@ The crate models the TMC2209 IC, not a particular module or motion controller. S
 
 Production code shall be no_std, allocation-free, integer-only, and forbid unsafe code. No unbounded waits, silent truncation, or panics on external input. Dependencies require explicit review. Host qualification may use independent floating-point oracles.
 
-## Planned layers
+## Implemented layers
 
 | Module | Responsibility |
 |---|---|
@@ -16,11 +16,12 @@ Production code shall be no_std, allocation-free, integer-only, and forbid unsaf
 | registers | Typed fields, permissions, reserved bits and reset semantics |
 | transport | Explicit deadline-aware UART contract |
 | bus | Exclusive transport ownership and serialized transactions |
-| driver | Per-address configuration, shadow state and diagnostics |
-| current | Checked integer physical conversions |
-| error | Explicit recoverable errors |
+| driver | Sealed typed register traits and shadow evidence |
+| helpers | Checked integer physical conversions |
+| config | Pure preparation of motor configuration |
+| diagnostics | Register-derived diagnostic interpretation |
 
-The public API remains provisional until each layer is qualified. Do not create empty modules merely to mirror this plan.
+TMC-00 through TMC-10 are independently qualified. TMC-11 covers public API integration and target compatibility. Physical adapter and board validation remain TMC-12.
 
 ## Transport and transactions (datasheet chapter 4)
 
@@ -42,7 +43,7 @@ Bus states: Uninitialized, Initializing, Ready, Recovering, Faulted. Application
 2. Before any initialization read, arm RX before transmitting the request (or demonstrate RX readiness no later than the earliest possible 8-bit response start, using minimum bit time and worst turnaround). The receiver must capture the full first start bit even if the bootstrap write was lost. Handle request echo explicitly. An adapter that cannot guarantee this is unsupported.
 3. For each node invalidate previous accepted/observed state and read GSTAT. Record the initial reset flag; if set, issue one explicit GSTAT W1C command with only the reset bit set. Read GSTAT again and require reset clear. Do not automatically replay the W1C command if its outcome is uncertain; abort initialization and report the uncertainty.
 4. Read IFCNT as baseline, write NODECONF with SENDDELAY=2 exactly once, read IFCNT again and require modulo-256 delta exactly one. Read GSTAT again and require reset still clear. Never clear GSTAT during or after this verification to make it pass. Any observed reset, missing node, invalid reply, unexpected counter delta or unmet guard aborts initialization.
-5. After all nodes pass, and the final guard and drain complete, enter Ready. This establishes confirmed NODECONF acceptance under the documented no-reset/no-other-writer assumptions, not physical timing measurement or motor readiness.
+5. After all nodes pass, perform a final guarded GSTAT sweep of every configured node. After the final guard and drain complete, enter Ready. This establishes confirmed NODECONF acceptance under the documented no-reset/no-other-writer assumptions, not physical timing measurement or motor readiness.
 
 Throughout steps 1–5 apply the full conservative guard after **every** transmission, including writes and probes, before **any** next transmission (even to the same node): use T + 280 B + G + M + L with idle and complete drain as above. Parse expected echo/reply within the bounded window before draining residual bytes; invalid or missing responses abort rather than being hidden by drainage. This also covers other nodes' parser recovery after short-delay replies. No ordinary transaction is permitted until all nodes are confirmed. A failed initialization leaves the bus non-Ready; perform bounded recovery and require explicit restart, or Faulted if quiescence cannot be established. The missed-bootstrap case may proceed only if the subsequent guarded verification succeeds. Bench qualification must observe the earliest reply, actual SENDDELAY and recovery at both nodes.
 
