@@ -1,15 +1,36 @@
 //! External sense-resistor current model, datasheet chapter 9.
 //! Nominal estimates only; no thermal, board-current or motor safety rating.
+//! Internal MOSFET RDSon sensing with RREF is not supported.
 use super::{ConversionError, Ratio};
 
-/// Full-scale nominal sense comparator voltage.
+/// Full-scale nominal sense comparator voltage, not the logic level of VSENSE.
+/// High = 325 mV (VSENSE=0, VSR(TL)); Low = 180 mV (VSENSE=1, VSR(TH)).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Vsense {
+    /// CHOPCONF.VSENSE=0, nominal 325 mV.
     High,
+    /// CHOPCONF.VSENSE=1, nominal 180 mV.
     Low,
 }
 
 impl Vsense {
+    /// Decode the CHOPCONF.VSENSE field, not the full register word.
+    pub const fn from_bit(bit: u8) -> Result<Self, ConversionError> {
+        match bit {
+            0 => Ok(Self::High),
+            1 => Ok(Self::Low),
+            _ => Err(ConversionError::OutOfRange),
+        }
+    }
+
+    /// Value to write to CHOPCONF.VSENSE.
+    pub const fn bit(self) -> u8 {
+        match self {
+            Self::High => 0,
+            Self::Low => 1,
+        }
+    }
+
     pub const fn microvolts(self) -> u32 {
         match self {
             Self::High => 325_000,
@@ -19,7 +40,9 @@ impl Vsense {
 }
 
 /// Internal voltage reference or externally supplied analog reference.
-/// Analog input is modeled only in the documented linear region 0..2.5 V.
+/// Analog input is modeled in the nominal range 0..2.5 V.
+/// Below 0.5 V is discouraged by the datasheet; accepting such a value
+/// is a mathematical estimate only, not a recommended operating point.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Reference {
     Internal,
@@ -102,9 +125,12 @@ impl CurrentModel {
 
     /// Highest code whose conservative nominal RMS upper bound is <= limit.
     /// No implicit saturation above the full-scale model range.
+    /// The lower RMS enclosure certifies the upper endpoint of the allowed
+    /// integer limit domain; code selection uses the upper RMS enclosure.
+    /// This is deliberately conservative if an enclosure straddles an integer.
     /// CS=0 is 1/32 full scale, not a shutdown command.
     pub fn rms_limit(self, limit_microamps: u32) -> Result<CurrentSetting, ConversionError> {
-        if self.estimate(31)?.rms_upper_microamps.ceil() < u128::from(limit_microamps) {
+        if u128::from(limit_microamps) > self.estimate(31)?.rms_lower_microamps.floor() {
             return Err(ConversionError::AboveMaximum);
         }
         for code in (0..=31).rev() {
@@ -117,8 +143,9 @@ impl CurrentModel {
     }
 
     /// Highest code not exceeding the requested nominal peak limit.
+    /// Reject integer limits above the exact full-scale peak current.
     pub fn peak_limit(self, limit_microamps: u32) -> Result<CurrentSetting, ConversionError> {
-        if self.estimate(31)?.peak_microamps.ceil() < u128::from(limit_microamps) {
+        if u128::from(limit_microamps) > self.estimate(31)?.peak_microamps.floor() {
             return Err(ConversionError::AboveMaximum);
         }
         for code in (0..=31).rev() {

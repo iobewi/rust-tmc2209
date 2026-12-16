@@ -39,3 +39,26 @@ Run foundation commands and all 43 tests (38 historical, 5 helpers).
 Audit no_std, no heap, no unsafe, no floats, no dependencies; all historical
 production modules unchanged. Record independent oracle, counts, expected
 and observed results, PASS/FAIL/BLOCKED. No changes or merge.
+
+## Differential qualification addendum
+
+- VelocitySetting is opaque; only checked constructors establish the code
+  and speed together. Compile-fail attempts to construct or mutate fields,
+  inject current ratios or re-inject RPM ratios. Prove multiplication
+  bounds for every reachable setting, including extreme clocks, step
+  counts and resolutions. Reproduce old failures in a separate baseline
+  copy; no candidate changes. Check getters and all previous velocity
+  oracles in debug/release.
+- AboveMaximum: peak limit compares against exact full scale (integer
+  floor); RMS limit uses the conservative lower enclosure floor.
+  Verify independently that this floor equals the exact RMS floor over
+  the supported finite input domain, or identify and quantify exceptions.
+  Selection still uses upper enclosure. Test adjacent integer limits,
+  exact full scale, fractional full scale and zero reference.
+- VSENSE field mapping: 0 = 325 mV, 1 = 180 mV, all other u8 inputs
+  rejected. Verify against CHOPCONF and electrical characteristics.
+- Review low VREF warning, external-only sensing, structural Ratio
+  equality and threshold rounding documentation. Do not change their
+  functional semantics in this correction.
+- Expect 46 runtime tests (38 historical, 8 helpers) and one compile-fail
+  doctest. Re-run all historical oracles with getter-only API adaptation.

@@ -121,7 +121,12 @@ fn step_count(step_millihz: u64, clock_hz: u32, microsteps: u16) -> Result<u128,
     Ok(u128::from(clock_hz) * 1000 * u128::from(microsteps) / (u128::from(step_millihz) * 256))
 }
 
-/// Nonzero threshold code, floor rounding. Never accidentally disable a
+/// Nonzero threshold code, floor rounding. The resulting nominal switching
+/// frequency is at least the requested frequency (ignoring hysteresis).
+/// TPWMTHRS and TCOOLTHRS govern different comparisons against TSTEP;
+/// the caller must select a rounding policy appropriate to the desired
+/// operating region. This helper implements floor in count space only.
+/// Never accidentally disable a
 /// threshold or silently saturate an unrepresentable finite speed.
 pub fn threshold(
     step_millihz: u64,

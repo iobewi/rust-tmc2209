@@ -14,7 +14,9 @@ pub enum ConversionError {
 }
 
 /// Exact nonnegative rational in the units documented by its producer.
-/// Fields are private so the denominator cannot be zero.
+/// Constructed only by the helpers with proven positive denominators.
+/// Equality compares the stored numerator and denominator, not numerical
+/// equivalence of differently represented fractions.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Ratio {
     numerator: u128,
@@ -22,7 +24,7 @@ pub struct Ratio {
 }
 
 impl Ratio {
-    pub(crate) const fn new(numerator: u128, denominator: u128) -> Self {
+    const fn new(numerator: u128, denominator: u128) -> Self {
         Self {
             numerator,
             denominator,

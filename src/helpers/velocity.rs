@@ -7,10 +7,28 @@ const MAX_CODE: u128 = 8_388_607;
 
 /// Signed VACTUAL and exact magnitude of realized microsteps/second.
 /// Direction is represented by the sign of code. Zero selects STEP input.
+/// Only validated constructors can create a setting; arbitrary ratios cannot
+/// be injected as speeds.
+///
+/// ```compile_fail
+/// use rust_tmc2209::helpers::velocity::{decode, VelocitySetting};
+/// let speed = decode(1, 1).unwrap().magnitude_microsteps_per_second();
+/// let _ = VelocitySetting { code: 0, magnitude_microsteps_per_second: speed };
+/// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct VelocitySetting {
-    pub code: i32,
-    pub magnitude_microsteps_per_second: Ratio,
+    code: i32,
+    magnitude_microsteps_per_second: Ratio,
+}
+
+impl VelocitySetting {
+    pub const fn code(self) -> i32 {
+        self.code
+    }
+
+    pub const fn magnitude_microsteps_per_second(self) -> Ratio {
+        self.magnitude_microsteps_per_second
+    }
 }
 
 pub fn decode(code: i32, clock_hz: u32) -> Result<VelocitySetting, ConversionError> {
