@@ -225,7 +225,11 @@ impl<U: Uart> Transport<U> {
 
     /// Fill exactly the requested buffer, including across zero/short reads.
     /// On error the caller must treat the buffer as partially modified.
-    pub fn read_exact(&mut self, mut bytes: &mut [u8], limit: Limit) -> Result<(), Error<U::Error>> {
+    pub fn read_exact(
+        &mut self,
+        mut bytes: &mut [u8],
+        limit: Limit,
+    ) -> Result<(), Error<U::Error>> {
         let mut guard = Guard::new(&mut self.uart, limit);
         guard.observe(&mut self.uart)?;
         while !bytes.is_empty() {

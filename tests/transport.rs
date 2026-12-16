@@ -1,4 +1,6 @@
-use rust_tmc2209::transport::{Echo, EchoEvent, Error, Limit, Progress, Tick, Timing, Transport, Uart};
+use rust_tmc2209::transport::{
+    Echo, EchoEvent, Error, Limit, Progress, Tick, Timing, Transport, Uart,
+};
 
 #[derive(Default)]
 struct Fake {
@@ -147,7 +149,9 @@ fn short_io_and_echo() {
     });
     transport.arm_rx(limit()).unwrap();
     transport.write_all(&[5, 1, 2], limit()).unwrap();
-    transport.verify_echo(Echo::Present, &[5, 1, 2], limit()).unwrap();
+    transport
+        .verify_echo(Echo::Present, &[5, 1, 2], limit())
+        .unwrap();
     transport.verify_echo(Echo::Absent, &[99], limit()).unwrap();
     let mut reply = [0; 2];
     transport.read_exact(&mut reply, limit()).unwrap();
@@ -190,7 +194,10 @@ fn adapter_errors_and_counts() {
         fault: true,
         ..Fake::default()
     });
-    assert_eq!(transport.write_all(&[1], limit()), Err(Error::Adapter("io")));
+    assert_eq!(
+        transport.write_all(&[1], limit()),
+        Err(Error::Adapter("io"))
+    );
     assert_eq!(
         transport.read_exact(&mut [0], limit()),
         Err(Error::Adapter("framing"))
@@ -236,19 +243,13 @@ fn physical_completion_and_drain() {
     assert_eq!(transport.cancel(limit()), Ok(9));
     assert_eq!(transport.drain(15, limit()), Ok(()));
     assert_eq!(transport.idle(15, 17, limit()), Ok(()));
-    assert_eq!(
-        transport.idle(18, 17, limit()),
-        Err(Error::InvalidInterval)
-    );
+    assert_eq!(transport.idle(18, 17, limit()), Err(Error::InvalidInterval));
     let mut transport = Transport::new(Fake {
         complete: true,
         end: 1,
         ..Fake::default()
     });
-    assert_eq!(
-        transport.tx_complete(limit()),
-        Err(Error::InvalidTimestamp)
-    );
+    assert_eq!(transport.tx_complete(limit()), Err(Error::InvalidTimestamp));
 }
 
 #[test]
