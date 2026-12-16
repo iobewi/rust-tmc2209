@@ -1,6 +1,6 @@
 # Qualification plan
 
-Status: planned, no functional verdicts yet. Each PR identifies the exact candidate commit, source revision, commands, independent expected results, observed results and PASS/FAIL/BLOCKED verdicts. A missing test is not a pass. Reviewers must not change the candidate or acceptance criteria during independent qualification.
+Status: TMC-00 through TMC-10 independently qualified; TMC-11 pending, TMC-12 physical qualification pending. Each PR identifies the exact candidate commit, source revision, commands, independent expected results, observed results and PASS/FAIL/BLOCKED verdicts. A missing test is not a pass. Reviewers must not change the candidate or acceptance criteria during independent qualification.
 
 | ID | Scope | Acceptance evidence |
 |---|---|---|
