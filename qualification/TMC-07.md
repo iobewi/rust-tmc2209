@@ -43,3 +43,29 @@ physical end, guard, echo and drain. Freeze acceptance before qualification.
   physical claim. Run foundation commands and all suites.
   Report exact SHA, PDF hash, tools, scenarios and PASS/FAIL/BLOCKED.
   No candidate changes or merge during qualification.
+
+## Differential acceptance addendum
+
+- Reject NODECONF SENDDELAY codes 0 and 1 before any traffic for every
+  multi-node topology; single-node codes remain allowed. Check codes 0..15.
+- CHOPCONF readback uses a fresh guarded GCONF read in the same session:
+  MRES is excluded only when mstep_reg_select=0. GCONF en_SpreadCycle
+  is excluded from readback comparison because SPREAD may affect the
+  observed mode. All other writable bits remain compared. Preserve full
+  observed words; accepted means datagram acceptance, not proof of
+  pin-dependent effective configuration. Test both selector modes and
+  each individual mismatch bit. Review normative justification and
+  adapter timing envelope independently.
+- IFCNT rejects any nonzero reserved bit, including ordinary typed
+  reads. No truncated observation or successful delta verification.
+- Track possible TX effects: no target try_write invocation or only
+  successful zero-count calls means not sent; adapter error or invalid
+  count after invocation is uncertain, as are all later failures after
+  positive progress. Test before arm, arm failure, exhausted budget,
+  deadline, zero progress, partial progress and post-write failure.
+  Preserve original errors; do not infer no effect from adapter error.
+- Final guarded GSTAT sweep of every configured node before Ready.
+  Inject reset of earlier node during later-node initialization.
+  No claim of atomic snapshot; stable supplies remain required.
+- Reject empty W1C command before any traffic. Recheck all historical
+  scenarios, including 65,536 counter pairs in both transaction paths.

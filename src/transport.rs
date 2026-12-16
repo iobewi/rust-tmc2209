@@ -207,12 +207,27 @@ impl<U: Uart> Transport<U> {
     }
 
     /// Accept all bytes, without claiming physical TX completion.
-    pub fn write_all(&mut self, mut bytes: &[u8], limit: Limit) -> Result<(), Error<U::Error>> {
+    pub fn write_all(&mut self, bytes: &[u8], limit: Limit) -> Result<(), Error<U::Error>> {
+        self.write_tracked(bytes, limit, &mut false)
+    }
+
+    /// Tracks whether a write call could have produced physical effects.
+    /// A successful zero count proves no bytes accepted in that call;
+    /// an adapter error or invalid count cannot establish absence of effects.
+    pub(crate) fn write_tracked(
+        &mut self,
+        mut bytes: &[u8],
+        limit: Limit,
+        attempted: &mut bool,
+    ) -> Result<(), Error<U::Error>> {
         let mut guard = Guard::new(&mut self.uart, limit);
         guard.observe(&mut self.uart)?;
         while !bytes.is_empty() {
             guard.before(&mut self.uart)?;
             let result = self.uart.try_write(bytes);
+            if !matches!(&result, Ok(0)) {
+                *attempted = true;
+            }
             guard.observe(&mut self.uart)?;
             let count = result.map_err(Error::Adapter)?;
             if count > bytes.len() {

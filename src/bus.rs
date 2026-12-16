@@ -41,6 +41,9 @@ pub enum BusError<E> {
     UncertainWrite(WriteFailure<E>),
     EpochExhausted,
     ResetClearForbidden,
+    EmptyClear,
+    UnsafeSenddelay,
+    InvalidCounterWord(u32),
 }
 
 /// Cause of an error after a write may have reached a slave.
@@ -59,6 +62,7 @@ pub enum WriteFailure<E> {
         observed: u32,
         mask: u32,
     },
+    InvalidCounterWord(u32),
     Other,
 }
 
@@ -169,7 +173,6 @@ impl<U: Uart> Bus<U> {
         result
     }
 
-
     fn configured(&self, address: Address) -> bool {
         self.topology & (1 << address.get()) != 0
     }
@@ -256,6 +259,7 @@ impl<U: Uart> Bus<U> {
             BusError::Transport(error) => WriteFailure::Transport(error),
             BusError::Decode(error) => WriteFailure::Decode(error),
             BusError::Timing => WriteFailure::Timing,
+            BusError::InvalidCounterWord(raw) => WriteFailure::InvalidCounterWord(raw),
             BusError::ResetDetected(address) => WriteFailure::ResetDetected(address),
             BusError::CounterDelta { before, after } => {
                 WriteFailure::CounterDelta { before, after }
@@ -295,8 +299,13 @@ impl<U: Uart> Bus<U> {
     ) -> Result<(), BusError<U::Error>> {
         let register = RegisterAddress::new(register).map_err(|_| BusError::Encoding)?;
         let frame = write_request(address, register, value).map_err(|_| BusError::Encoding)?;
-        self.exchange(&frame, None, session)?;
-        Ok(())
+        let mut attempted = false;
+        let result = self.exchange_tracked(&frame, None, session, &mut attempted);
+        match result {
+            Ok(_) => Ok(()),
+            Err(error) if attempted => Err(Self::uncertain(error)),
+            Err(error) => Err(error),
+        }
     }
 
     fn check_reset(
@@ -317,8 +326,7 @@ impl<U: Uart> Bus<U> {
         session: &mut Session,
     ) -> Result<u8, BusError<U::Error>> {
         let raw = self.raw_read(address, 2, session)?;
-        // The documented counter is eight bits; reserved bits are not counter bits.
-        Ok((raw & 0xff) as u8)
+        u8::try_from(raw).map_err(|_| BusError::InvalidCounterWord(raw))
     }
 
     fn verify_delta(before: u8, after: u8) -> Result<(), BusError<U::Error>> {
@@ -357,8 +365,7 @@ impl<U: Uart> Bus<U> {
             let reset = initial & 1 != 0;
             self.initial_reset[usize::from(raw)] = Some(reset);
             if reset {
-                self.raw_write(address, 1, 1, session)
-                    .map_err(Self::uncertain)?;
+                self.raw_write(address, 1, 1, session)?;
                 self.check_reset(address, session)
                     .map_err(Self::uncertain)?;
             } else {
@@ -367,8 +374,7 @@ impl<U: Uart> Bus<U> {
             let otp = self.raw_read(address, 5, session)?;
             let before = self.counter(address, session)?;
             self.record_requested(address, 3, 0x200);
-            self.raw_write(address, 3, 0x200, session)
-                .map_err(Self::uncertain)?;
+            self.raw_write(address, 3, 0x200, session)?;
             let after = self.counter(address, session).map_err(Self::uncertain)?;
             Self::verify_delta(before, after).map_err(Self::uncertain)?;
             let status = self
@@ -378,6 +384,14 @@ impl<U: Uart> Bus<U> {
             self.record_observed(address, 5, otp);
             self.record_observed(address, 2, u32::from(after));
             self.record_observed(address, 1, status);
+        }
+        // Recheck earlier nodes after the entire topology has been configured.
+        for raw in 0..4 {
+            let address = Address::new(raw).map_err(|_| BusError::Topology)?;
+            if self.configured(address) {
+                let status = self.check_reset(address, session)?;
+                self.record_observed(address, 1, status);
+            }
         }
         Ok(())
     }
@@ -420,6 +434,9 @@ impl<U: Uart> Bus<U> {
             self.record_observed(address, 1, status);
             value
         };
+        if register == 2 && value > 0xff {
+            return Err(BusError::InvalidCounterWord(value));
+        }
         self.record_observed(address, register, value);
         Ok(value)
     }
@@ -433,6 +450,9 @@ impl<U: Uart> Bus<U> {
         budget: Budget,
     ) -> Result<(), BusError<U::Error>> {
         let raw = value.encode().map_err(BusError::Register)?;
+        if W::ADDRESS == 3 && self.topology.count_ones() > 1 && raw < 0x200 {
+            return Err(BusError::UnsafeSenddelay);
+        }
         self.begin(address)?;
         self.record_requested(address, W::ADDRESS, raw);
         let result = self.verified_write(
@@ -455,6 +475,9 @@ impl<U: Uart> Bus<U> {
         budget: Budget,
     ) -> Result<(), BusError<U::Error>> {
         let raw = command.write_bits();
+        if raw == 0 {
+            return Err(BusError::EmptyClear);
+        }
         if raw & 1 != 0 {
             return Err(BusError::ResetClearForbidden);
         }
@@ -472,10 +495,19 @@ impl<U: Uart> Bus<U> {
         session: &mut Session,
     ) -> Result<(), BusError<U::Error>> {
         self.check_reset(address, session)?;
+        let mask = if register == 0x6c {
+            let gconf = self.raw_read(address, 0, session)?;
+            if gconf & 0x80 == 0 { mask & !0x0f000000 } else { mask }
+        } else if register == 0 {
+            mask & !4
+        } else {
+            mask
+        };
         let before = self.counter(address, session)?;
         self.invalidate_observations(address);
-        let result = self.confirm_write(address, register, raw, mask, before, session);
-        result.map_err(Self::uncertain)
+        self.raw_write(address, register, raw, session)?;
+        self.confirm_write(address, register, raw, mask, before, session)
+            .map_err(Self::uncertain)
     }
 
     fn confirm_write(
@@ -487,7 +519,6 @@ impl<U: Uart> Bus<U> {
         before: u8,
         session: &mut Session,
     ) -> Result<(), BusError<U::Error>> {
-        self.raw_write(address, register, raw, session)?;
         let after = self.counter(address, session)?;
         Self::verify_delta(before, after)?;
         let observed = if mask != 0 {
@@ -567,13 +598,23 @@ impl<U: Uart> Bus<U> {
         expected: Option<RegisterAddress>,
         session: &mut Session,
     ) -> Result<Option<u32>, BusError<U::Error>> {
+        self.exchange_tracked(frame, expected, session, &mut false)
+    }
+
+    fn exchange_tracked(
+        &mut self,
+        frame: &[u8],
+        expected: Option<RegisterAddress>,
+        session: &mut Session,
+        attempted: &mut bool,
+    ) -> Result<Option<u32>, BusError<U::Error>> {
         let limit = session.limit(session.budget.deadline)?;
         self.transport
             .arm_rx(limit)
             .map_err(Self::transport_error)?;
         let limit = session.limit(session.budget.deadline)?;
         self.transport
-            .write_all(frame, limit)
+            .write_tracked(frame, limit, attempted)
             .map_err(Self::transport_error)?;
         let limit = session.limit(session.budget.deadline)?;
         let end = self
