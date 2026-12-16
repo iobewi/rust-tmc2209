@@ -7,6 +7,7 @@
 
 pub mod address;
 pub mod bus;
+pub mod config;
 pub mod crc;
 pub mod datagram;
 pub mod decoder;

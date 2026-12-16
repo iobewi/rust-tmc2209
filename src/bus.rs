@@ -2,6 +2,7 @@
 
 use crate::{
     address::Address,
+    config::{AppliedConfig, ApplyCause, ApplyError, PreparedConfig, Stage},
     datagram::{write_request, RegisterAddress},
     decoder::{DecodeError, Decoder, Event},
     driver::{Readable, Sample, Shadow, Writable},
@@ -465,6 +466,106 @@ impl<U: Uart> Bus<U> {
         self.finish(result)
     }
 
+    /// Apply a fully prepared configuration under one exclusive reservation
+    /// and one cumulative poll budget. The caller must hold ENN high and
+    /// inhibit STEP externally throughout; SPREAD must remain low.
+    /// No automatic rollback or retry. A confirmed prefix is historical only.
+    pub fn apply_config(
+        &mut self,
+        address: Address,
+        config: &PreparedConfig,
+        budget: Budget,
+    ) -> Result<AppliedConfig, ApplyError<U::Error>> {
+        let mut session = Session::new(budget);
+        let mut confirmed = 0u8;
+        self.begin(address).map_err(|error| ApplyError {
+            stage: Stage::Preflight,
+            confirmed_writes: 0,
+            cause: ApplyCause::Bus(error),
+        })?;
+        self.config_pins(address, &mut session, Stage::Preflight, confirmed)?;
+
+        macro_rules! apply {
+            ($stage:ident, $value:expr) => {{
+                self.config_write(address, $value, &mut session)
+                    .map_err(|error| {
+                        if confirmed != 0 {
+                            self.invalidate();
+                        }
+                        ApplyError {
+                            stage: Stage::$stage,
+                            confirmed_writes: confirmed,
+                            cause: ApplyCause::Bus(error),
+                        }
+                    })?;
+                confirmed += 1;
+            }};
+        }
+
+        apply!(StopVelocity, config.stopped);
+        apply!(DisableChopper, config.disabled_chopconf);
+        apply!(DisableCoolstep, config.disabled_coolconf);
+        apply!(DisableStall, config.disabled_tcoolthrs);
+        apply!(Global, config.gconf);
+        apply!(Current, config.current);
+        apply!(Powerdown, config.powerdown);
+        apply!(Pwm, config.pwmconf);
+        apply!(PwmThreshold, config.tpwmthrs);
+        apply!(StallSensitivity, config.sgthrs);
+        apply!(CoolThreshold, config.tcoolthrs);
+        apply!(Coolstep, config.coolconf);
+        apply!(FinalChopper, config.chopconf);
+        self.config_pins(address, &mut session, Stage::FinalCheck, confirmed)?;
+        Ok(AppliedConfig {
+            confirmed_writes: confirmed,
+        })
+    }
+
+    fn config_pins(
+        &mut self,
+        address: Address,
+        session: &mut Session,
+        stage: Stage,
+        confirmed_writes: u8,
+    ) -> Result<(), ApplyError<U::Error>> {
+        let result = self.read_inner(address, 6, session);
+        let raw = self.finish(result).map_err(|error| ApplyError {
+            stage,
+            confirmed_writes,
+            cause: ApplyCause::Bus(error),
+        })?;
+        let pins = registers::Ioin::from_observed(raw);
+        let cause = if pins.enn() == 0 {
+            ApplyCause::EnablePinActive
+        } else if pins.spread_en() != 0 {
+            ApplyCause::SpreadPinHigh
+        } else {
+            return Ok(());
+        };
+        if confirmed_writes != 0 {
+            self.invalidate();
+        }
+        Err(ApplyError {
+            stage,
+            confirmed_writes,
+            cause,
+        })
+    }
+
+    fn config_write<W: Writable>(
+        &mut self,
+        address: Address,
+        value: W,
+        session: &mut Session,
+    ) -> Result<(), BusError<U::Error>> {
+        let raw = value.encode().map_err(BusError::Register)?;
+        // Separate logical sample sequence for each confirmed register write.
+        self.begin(address)?;
+        self.record_requested(address, W::ADDRESS, raw);
+        let result = self.verified_write(address, W::ADDRESS, raw, W::READBACK_MASK, session);
+        self.finish(result)
+    }
+
     /// Acknowledge driver error explicitly. Reset acknowledgement is
     /// restricted to initialization: clearing it here could hide a reset.
     /// W1C commands are never cached as persistent configuration.
@@ -921,8 +1022,10 @@ mod tests {
 mod verified_tests {
     use super::*;
     use crate::{
+        config::{ChopperMode, MotionMode, MotorConfig},
         crc::crc8,
-        registers::{Chopconf, Gconf, IholdIrun, Ioin, Nodeconf},
+        helpers::current::{Reference, Vsense},
+        registers::{Chopconf, Gconf, IholdIrun, Ioin, Nodeconf, Pwmconf},
         transport::Progress,
     };
     extern crate std;
@@ -1354,5 +1457,176 @@ mod verified_tests {
                 None
             );
         }
+    }
+
+    fn motor_config() -> PreparedConfig {
+        MotorConfig {
+            sense_microohms: 110_000,
+            vsense: Vsense::High,
+            reference: Reference::Internal,
+            clock_hz: 12_000_000,
+            run_rms_microamps: 900_000,
+            hold_rms_microamps: 450_000,
+            microsteps: 16,
+            interpolate: true,
+            reverse: false,
+            chopper: ChopperMode::StealthChop {
+                upper_step_millihz: None,
+            },
+            motion: MotionMode::StepDir {
+                double_edge: false,
+                filter: true,
+            },
+            powerdown_min_microseconds: 50_000,
+            hold_delay_min_microseconds: 0,
+            chopconf: Chopconf::from_write(0x10010053).unwrap(),
+            pwmconf: Pwmconf::from_write(0xc10d0024).unwrap(),
+            stall: None,
+        }
+        .prepare()
+        .unwrap()
+    }
+
+    #[test]
+    fn config_order_and_other_node() {
+        let address = Address::new(0).unwrap();
+        let mut model = Model::default();
+        model.words[0][6] = 1;
+        let mut bus = make(model);
+        bus.initialize(budget()).unwrap();
+        let other = bus.shadow(Address::new(1).unwrap(), 3);
+        let config = motor_config();
+        assert_eq!(
+            bus.apply_config(address, &config, budget()),
+            Ok(AppliedConfig {
+                confirmed_writes: 13
+            })
+        );
+        assert_eq!(bus.state(), State::Ready);
+        assert_eq!(bus.shadow(Address::new(1).unwrap(), 3), other);
+        assert_eq!(
+            bus.shadow(address, 0x6c).unwrap().accepted.unwrap().value,
+            config.chopconf().raw()
+        );
+        let model = bus.transport.into_inner();
+        let writes: Vec<_> = model
+            .frames
+            .iter()
+            .filter(|frame| frame.0 == 0 && frame.1 & 0x80 != 0)
+            .copied()
+            .collect();
+        let actual: Vec<_> = writes[3..].iter().map(|frame| frame.1).collect();
+        assert_eq!(
+            actual,
+            [0xa2, 0xec, 0xc2, 0x94, 0x80, 0x90, 0x91, 0xf0, 0x93, 0xc0, 0x94, 0xc2, 0xec]
+        );
+        assert_eq!(writes[3].2, 0);
+        assert_eq!(writes[4].2 & 15, 0);
+        assert_eq!(writes.last().unwrap().2, config.chopconf().raw());
+        assert_eq!(model.counter[1], 3);
+    }
+
+    #[test]
+    fn config_preflight_and_partial_failure() {
+        let address = Address::new(0).unwrap();
+        let mut bus = make(Model::default());
+        let config = motor_config();
+        assert!(matches!(
+            bus.apply_config(address, &config, budget()),
+            Err(ApplyError {
+                stage: Stage::Preflight,
+                confirmed_writes: 0,
+                cause: ApplyCause::Bus(BusError::State)
+            })
+        ));
+        bus.initialize(budget()).unwrap();
+        assert!(matches!(
+            bus.apply_config(address, &config, budget()),
+            Err(ApplyError {
+                stage: Stage::Preflight,
+                confirmed_writes: 0,
+                cause: ApplyCause::EnablePinActive
+            })
+        ));
+        assert_eq!(bus.state(), State::Ready);
+        assert_eq!(bus.transport.into_inner().counter[0], 3);
+
+        let mut model = Model {
+            drop_write: Some(0x10),
+            ..Model::default()
+        };
+        model.words[0][6] = 1;
+        let mut bus = make(model);
+        bus.initialize(budget()).unwrap();
+        assert!(matches!(
+            bus.apply_config(address, &config, budget()),
+            Err(ApplyError {
+                stage: Stage::Current,
+                confirmed_writes: 5,
+                cause: ApplyCause::Bus(BusError::UncertainWrite(WriteFailure::CounterDelta { .. }))
+            })
+        ));
+        assert_eq!(bus.state(), State::Recovering);
+        assert_eq!(bus.shadow(address, 0).unwrap().accepted, None);
+        let model = bus.transport.into_inner();
+        assert_eq!(
+            model.frames.iter().filter(|frame| frame.1 == 0x90).count(),
+            1
+        );
+        assert!(!model.frames.iter().any(|frame| frame.1 == 0x91));
+    }
+
+    #[test]
+    fn config_shared_budget() {
+        let address = Address::new(0).unwrap();
+        let mut model = Model::default();
+        model.words[0][6] = 1;
+        let mut bus = make(model);
+        bus.initialize(budget()).unwrap();
+        let error = bus
+            .apply_config(
+                address,
+                &motor_config(),
+                Budget {
+                    total_polls: 2_000,
+                    ..budget()
+                },
+            )
+            .unwrap_err();
+        assert!(error.confirmed_writes < 13);
+        assert_eq!(bus.state(), State::Recovering);
+        assert!(matches!(
+            error.cause,
+            ApplyCause::Bus(
+                BusError::Transport(Error::PollBudget)
+                    | BusError::UncertainWrite(WriteFailure::Transport(Error::PollBudget))
+            )
+        ));
+    }
+
+    #[test]
+    fn config_sequence_exhaustion_invalidates_partial_application() {
+        let address = Address::new(0).unwrap();
+        let other = Address::new(1).unwrap();
+        let mut model = Model::default();
+        model.words[0][6] = 1;
+        let mut bus = make(model);
+        bus.initialize(budget()).unwrap();
+        bus.sequence = u64::MAX - 3;
+        assert_eq!(
+            bus.apply_config(address, &motor_config(), budget()),
+            Err(ApplyError {
+                stage: Stage::DisableCoolstep,
+                confirmed_writes: 2,
+                cause: ApplyCause::Bus(BusError::EpochExhausted),
+            })
+        );
+        assert_eq!(bus.state(), State::Recovering);
+        assert_eq!(bus.shadow(address, 0x6c).unwrap().accepted, None);
+        assert_eq!(bus.shadow(other, 3).unwrap().accepted, None);
+        assert_eq!(bus.shadow(address, 0x6c).unwrap().observed, None);
+        let model = bus.transport.into_inner();
+        assert_eq!(model.counter[0], 5);
+        assert!(!model.frames.iter().any(|frame| frame.1 == 0xc2));
     }
 }
