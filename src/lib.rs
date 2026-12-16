@@ -1,6 +1,6 @@
 //! Hardware-agnostic TMC2209 protocol primitives.
 //!
-//! Initialization-only bus; ordinary device transactions remain unavailable.
+//! Verified initialization and typed register transactions.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -10,6 +10,7 @@ pub mod bus;
 pub mod crc;
 pub mod datagram;
 pub mod decoder;
+pub mod driver;
 pub mod registers;
 
 pub mod transport;

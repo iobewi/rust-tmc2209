@@ -1,9 +1,11 @@
-//! Serialized initialization-only UART bus. Ordinary traffic is not exposed.
+//! Serialized UART bus with verified initialization and typed transactions.
 
 use crate::{
     address::Address,
     datagram::{write_request, RegisterAddress},
     decoder::{DecodeError, Decoder, Event},
+    driver::{Readable, Sample, Shadow, Writable},
+    registers::{self, GstatClear, RegisterError},
     transport::{Echo, Error, Limit, Tick, Timing, Transport, Uart},
 };
 
@@ -11,6 +13,7 @@ use crate::{
 pub enum State {
     Uninitialized,
     Initializing,
+    Ready,
     Recovering,
     Faulted,
 }
@@ -24,6 +27,25 @@ pub enum BusError<E> {
     Decode(DecodeError),
     UnexpectedReply,
     Encoding,
+    Register(RegisterError),
+    ResetDetected(Address),
+    CounterDelta { before: u8, after: u8 },
+    ReadbackMismatch { expected: u32, observed: u32, mask: u32 },
+    UncertainWrite(WriteFailure<E>),
+    EpochExhausted,
+    ResetClearForbidden,
+}
+
+/// Cause of an error after a write may have reached a slave.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WriteFailure<E> {
+    Transport(Error<E>),
+    Decode(DecodeError),
+    Timing,
+    ResetDetected(Address),
+    CounterDelta { before: u8, after: u8 },
+    ReadbackMismatch { expected: u32, observed: u32, mask: u32 },
+    Other,
 }
 
 /// Limits for one entire bootstrap or recovery operation.
@@ -73,6 +95,10 @@ pub struct Bus<U> {
     echo: Echo,
     topology: u8,
     state: State,
+    epoch: u64,
+    sequence: u64,
+    shadows: [[Shadow; 24]; 4],
+    initial_reset: [Option<bool>; 4],
 }
 
 impl<U: Uart> Bus<U> {
@@ -102,6 +128,10 @@ impl<U: Uart> Bus<U> {
             echo,
             topology,
             state: State::Uninitialized,
+            epoch: 0,
+            sequence: 0,
+            shadows: [[Shadow::EMPTY; 24]; 4],
+            initial_reset: [None; 4],
         })
     }
 
@@ -112,7 +142,8 @@ impl<U: Uart> Bus<U> {
     /// Bootstrap all enumerated nodes in ascending address order. Success
     /// means only that unconfirmed NODECONF writes and guards completed.
     /// No ordinary register access or Ready state exists at this stage.
-    pub fn bootstrap(&mut self, budget: Budget) -> Result<(), BusError<U::Error>> {
+    #[cfg(test)]
+    fn bootstrap(&mut self, budget: Budget) -> Result<(), BusError<U::Error>> {
         if self.state != State::Uninitialized {
             return Err(BusError::State);
         }
@@ -122,6 +153,262 @@ impl<U: Uart> Bus<U> {
             self.state = State::Recovering;
         }
         result
+    }
+
+
+    fn configured(&self, address: Address) -> bool {
+        self.topology & (1 << address.get()) != 0
+    }
+
+    fn slot(address: u8) -> Option<usize> {
+        registers::REGISTERS.iter().position(|reg| reg.address == address)
+    }
+
+    /// Last evidence for a configured register. Invalidated evidence is None.
+    pub fn shadow(&self, address: Address, register: u8) -> Option<Shadow> {
+        if !self.configured(address) {
+            return None;
+        }
+        let slot = Self::slot(register)?;
+        Some(self.shadows[usize::from(address.get())][slot])
+    }
+
+    /// Reset flag recorded on the first GSTAT read in the current attempt.
+    pub fn initial_reset(&self, address: Address) -> Option<bool> {
+        if !self.configured(address) {
+            return None;
+        }
+        self.initial_reset[usize::from(address.get())]
+    }
+
+    fn sample(&self, value: u32) -> Sample {
+        Sample { value, epoch: self.epoch, sequence: self.sequence }
+    }
+
+    fn record_observed(&mut self, address: Address, register: u8, value: u32) {
+        if let Some(slot) = Self::slot(register) {
+            let sample = self.sample(value);
+            self.shadows[usize::from(address.get())][slot].observed = Some(sample);
+        }
+    }
+
+    fn record_requested(&mut self, address: Address, register: u8, value: u32) {
+        if let Some(slot) = Self::slot(register) {
+            self.shadows[usize::from(address.get())][slot].requested = Some(value);
+        }
+    }
+
+    fn record_accepted(&mut self, address: Address, register: u8, value: u32) {
+        if let Some(slot) = Self::slot(register) {
+            let sample = self.sample(value);
+            self.shadows[usize::from(address.get())][slot].accepted = Some(sample);
+        }
+    }
+
+    fn invalidate(&mut self) {
+        for node in &mut self.shadows {
+            for shadow in node {
+                shadow.accepted = None;
+                shadow.observed = None;
+            }
+        }
+        self.state = State::Recovering;
+    }
+
+    fn invalidate_observations(&mut self, address: Address) {
+        for shadow in &mut self.shadows[usize::from(address.get())] {
+            shadow.observed = None;
+        }
+    }
+
+    fn finish<T>(&mut self, result: Result<T, BusError<U::Error>>) -> Result<T, BusError<U::Error>> {
+        if result.is_err() {
+            self.invalidate();
+        }
+        result
+    }
+
+    fn uncertain(error: BusError<U::Error>) -> BusError<U::Error> {
+        let cause = match error {
+            BusError::Transport(error) => WriteFailure::Transport(error),
+            BusError::Decode(error) => WriteFailure::Decode(error),
+            BusError::Timing => WriteFailure::Timing,
+            BusError::ResetDetected(address) => WriteFailure::ResetDetected(address),
+            BusError::CounterDelta { before, after } => WriteFailure::CounterDelta { before, after },
+            BusError::ReadbackMismatch { expected, observed, mask } =>
+                WriteFailure::ReadbackMismatch { expected, observed, mask },
+            _ => WriteFailure::Other,
+        };
+        BusError::UncertainWrite(cause)
+    }
+
+    fn raw_read(&mut self, address: Address, register: u8, session: &mut Session) -> Result<u32, BusError<U::Error>> {
+        let register = RegisterAddress::new(register).map_err(|_| BusError::Encoding)?;
+        let frame = crate::datagram::read_request(address, register);
+        self.exchange(&frame, Some(register), session)?.ok_or(BusError::UnexpectedReply)
+    }
+
+    fn raw_write(&mut self, address: Address, register: u8, value: u32, session: &mut Session) -> Result<(), BusError<U::Error>> {
+        let register = RegisterAddress::new(register).map_err(|_| BusError::Encoding)?;
+        let frame = write_request(address, register, value).map_err(|_| BusError::Encoding)?;
+        self.exchange(&frame, None, session)?;
+        Ok(())
+    }
+
+    fn check_reset(&mut self, address: Address, session: &mut Session) -> Result<u32, BusError<U::Error>> {
+        let status = self.raw_read(address, 1, session)?;
+        if status & 1 != 0 {
+            return Err(BusError::ResetDetected(address));
+        }
+        Ok(status)
+    }
+
+    fn counter(&mut self, address: Address, session: &mut Session) -> Result<u8, BusError<U::Error>> {
+        let raw = self.raw_read(address, 2, session)?;
+        // The documented counter is eight bits; reserved bits are not counter bits.
+        Ok((raw & 0xff) as u8)
+    }
+
+    fn verify_delta(before: u8, after: u8) -> Result<(), BusError<U::Error>> {
+        if after.wrapping_sub(before) != 1 {
+            return Err(BusError::CounterDelta { before, after });
+        }
+        Ok(())
+    }
+
+    /// Complete initialization. The application must keep ENN high and
+    /// establish stable supplies, exclusive master and adapter timing bounds.
+    /// No implicit retry; a failed attempt requires explicit recovery.
+    pub fn initialize(&mut self, budget: Budget) -> Result<(), BusError<U::Error>> {
+        if self.state != State::Uninitialized {
+            return Err(BusError::State);
+        }
+        self.epoch = self.epoch.checked_add(1).ok_or(BusError::EpochExhausted)?;
+        self.sequence = 0;
+        self.shadows = [[Shadow::EMPTY; 24]; 4];
+        self.initial_reset = [None; 4];
+        self.state = State::Initializing;
+        let result = self.initialize_inner(&mut Session::new(budget));
+        self.finish(result)?;
+        self.state = State::Ready;
+        Ok(())
+    }
+
+    fn initialize_inner(&mut self, session: &mut Session) -> Result<(), BusError<U::Error>> {
+        self.bootstrap_inner(session)?;
+        for raw in 0..4 {
+            let address = Address::new(raw).map_err(|_| BusError::Topology)?;
+            if !self.configured(address) {
+                continue;
+            }
+            let initial = self.raw_read(address, 1, session)?;
+            let reset = initial & 1 != 0;
+            self.initial_reset[usize::from(raw)] = Some(reset);
+            if reset {
+                self.raw_write(address, 1, 1, session).map_err(Self::uncertain)?;
+                self.check_reset(address, session).map_err(Self::uncertain)?;
+            } else {
+                self.check_reset(address, session)?;
+            }
+            let otp = self.raw_read(address, 5, session)?;
+            let before = self.counter(address, session)?;
+            self.record_requested(address, 3, 0x200);
+            self.raw_write(address, 3, 0x200, session).map_err(Self::uncertain)?;
+            let after = self.counter(address, session).map_err(Self::uncertain)?;
+            Self::verify_delta(before, after).map_err(Self::uncertain)?;
+            let status = self.check_reset(address, session).map_err(Self::uncertain)?;
+            self.record_accepted(address, 3, 0x200);
+            self.record_observed(address, 5, otp);
+            self.record_observed(address, 2, u32::from(after));
+            self.record_observed(address, 1, status);
+        }
+        Ok(())
+    }
+
+    fn begin(&mut self, address: Address) -> Result<(), BusError<U::Error>> {
+        if self.state != State::Ready || !self.configured(address) {
+            return Err(BusError::State);
+        }
+        self.sequence = self.sequence.checked_add(1).ok_or(BusError::EpochExhausted)?;
+        Ok(())
+    }
+
+    /// Read a register through the sealed typed API. Reset checks bracket
+    /// the read; reading GSTAT itself uses its returned reset flag.
+    pub fn read<R: Readable>(&mut self, address: Address, budget: Budget) -> Result<R, BusError<U::Error>> {
+        self.begin(address)?;
+        let result = self.read_inner(address, R::ADDRESS, &mut Session::new(budget));
+        self.finish(result).map(R::decode)
+    }
+
+    fn read_inner(&mut self, address: Address, register: u8, session: &mut Session) -> Result<u32, BusError<U::Error>> {
+        let value = if register == 1 {
+            self.check_reset(address, session)?
+        } else {
+            self.check_reset(address, session)?;
+            let value = self.raw_read(address, register, session)?;
+            let status = self.check_reset(address, session)?;
+            self.record_observed(address, 1, status);
+            value
+        };
+        self.record_observed(address, register, value);
+        Ok(value)
+    }
+
+    /// Exactly one write, confirmed by IFCNT and reset checks. Readable
+    /// configuration is additionally compared using its ordinary write mask.
+    pub fn write<W: Writable>(&mut self, address: Address, value: W, budget: Budget) -> Result<(), BusError<U::Error>> {
+        let raw = value.encode().map_err(BusError::Register)?;
+        self.begin(address)?;
+        self.record_requested(address, W::ADDRESS, raw);
+        let result = self.verified_write(address, W::ADDRESS, raw, W::READBACK_MASK, &mut Session::new(budget));
+        self.finish(result)
+    }
+
+    /// Acknowledge driver error explicitly. Reset acknowledgement is
+    /// restricted to initialization: clearing it here could hide a reset.
+    /// W1C commands are never cached as persistent configuration.
+    pub fn clear_status(&mut self, address: Address, command: GstatClear, budget: Budget) -> Result<(), BusError<U::Error>> {
+        let raw = command.write_bits();
+        if raw & 1 != 0 {
+            return Err(BusError::ResetClearForbidden);
+        }
+        self.begin(address)?;
+        let result = self.verified_write(address, 1, raw, 0, &mut Session::new(budget));
+        self.finish(result)
+    }
+
+    fn verified_write(&mut self, address: Address, register: u8, raw: u32, mask: u32, session: &mut Session) -> Result<(), BusError<U::Error>> {
+        self.check_reset(address, session)?;
+        let before = self.counter(address, session)?;
+        self.invalidate_observations(address);
+        let result = self.confirm_write(address, register, raw, mask, before, session);
+        result.map_err(Self::uncertain)
+    }
+
+    fn confirm_write(&mut self, address: Address, register: u8, raw: u32, mask: u32, before: u8, session: &mut Session) -> Result<(), BusError<U::Error>> {
+        self.raw_write(address, register, raw, session)?;
+        let after = self.counter(address, session)?;
+        Self::verify_delta(before, after)?;
+        let observed = if mask != 0 {
+            let observed = self.raw_read(address, register, session)?;
+            if (observed ^ raw) & mask != 0 {
+                return Err(BusError::ReadbackMismatch { expected: raw, observed, mask });
+            }
+            Some(observed)
+        } else {
+            None
+        };
+        let status = self.check_reset(address, session)?;
+        if register != 1 {
+            self.record_accepted(address, register, raw);
+        }
+        if let Some(observed) = observed {
+            self.record_observed(address, register, observed);
+        }
+        self.record_observed(address, 2, u32::from(after));
+        self.record_observed(address, 1, status);
+        Ok(())
     }
 
     fn bootstrap_inner(&mut self, session: &mut Session) -> Result<(), BusError<U::Error>> {
@@ -170,7 +457,6 @@ impl<U: Uart> Bus<U> {
     }
 
     // Private raw exchange; no production caller can issue arbitrary traffic.
-    // The test harness exercises reads; TMC-07 will introduce typed probes.
     fn exchange(
         &mut self,
         frame: &[u8],
@@ -218,7 +504,7 @@ impl<U: Uart> Bus<U> {
         Ok(value)
     }
 
-    /// Recover after a failed bootstrap, without automatic replay.
+    /// Recover after a failed transaction, without automatic replay.
     /// A separate, explicitly supplied bounded recovery allowance is required.
     /// Failure latches Faulted; success requires a new complete bootstrap.
     pub fn recover(&mut self, budget: Budget) -> Result<(), BusError<U::Error>> {
