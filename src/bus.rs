@@ -497,7 +497,11 @@ impl<U: Uart> Bus<U> {
         self.check_reset(address, session)?;
         let mask = if register == 0x6c {
             let gconf = self.raw_read(address, 0, session)?;
-            if gconf & 0x80 == 0 { mask & !0x0f000000 } else { mask }
+            if gconf & 0x80 == 0 {
+                mask & !0x0f000000
+            } else {
+                mask
+            }
         } else if register == 0 {
             mask & !4
         } else {
