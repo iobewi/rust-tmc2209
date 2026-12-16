@@ -2,6 +2,7 @@
 
 use crate::{
     address::Address,
+    config::{AppliedConfig, ApplyCause, ApplyError, PreparedConfig, Stage},
     datagram::{write_request, RegisterAddress},
     decoder::{DecodeError, Decoder, Event},
     driver::{Readable, Sample, Shadow, Writable},
@@ -462,6 +463,94 @@ impl<U: Uart> Bus<U> {
             W::READBACK_MASK,
             &mut Session::new(budget),
         );
+        self.finish(result)
+    }
+
+    /// Apply a fully prepared configuration under one exclusive reservation
+    /// and one cumulative poll budget. The caller must hold ENN high and
+    /// inhibit STEP externally throughout; SPREAD must remain low.
+    /// No automatic rollback or retry. A confirmed prefix is historical only.
+    pub fn apply_config(
+        &mut self,
+        address: Address,
+        config: &PreparedConfig,
+        budget: Budget,
+    ) -> Result<AppliedConfig, ApplyError<U::Error>> {
+        let mut session = Session::new(budget);
+        let mut confirmed = 0u8;
+        self.begin(address).map_err(|error| ApplyError {
+            stage: Stage::Preflight,
+            confirmed_writes: 0,
+            cause: ApplyCause::Bus(error),
+        })?;
+        self.config_pins(address, &mut session, Stage::Preflight, confirmed)?;
+
+        macro_rules! apply {
+            ($stage:ident, $value:expr) => {{
+                self.config_write(address, $value, &mut session).map_err(|error| ApplyError {
+                    stage: Stage::$stage,
+                    confirmed_writes: confirmed,
+                    cause: ApplyCause::Bus(error),
+                })?;
+                confirmed += 1;
+            }};
+        }
+
+        apply!(StopVelocity, config.stopped);
+        apply!(DisableChopper, config.disabled_chopconf);
+        apply!(DisableCoolstep, config.disabled_coolconf);
+        apply!(DisableStall, config.disabled_tcoolthrs);
+        apply!(Global, config.gconf);
+        apply!(Current, config.current);
+        apply!(Powerdown, config.powerdown);
+        apply!(Pwm, config.pwmconf);
+        apply!(PwmThreshold, config.tpwmthrs);
+        apply!(StallSensitivity, config.sgthrs);
+        apply!(CoolThreshold, config.tcoolthrs);
+        apply!(Coolstep, config.coolconf);
+        apply!(FinalChopper, config.chopconf);
+        self.config_pins(address, &mut session, Stage::FinalCheck, confirmed)?;
+        Ok(AppliedConfig { confirmed_writes: confirmed })
+    }
+
+    fn config_pins(
+        &mut self,
+        address: Address,
+        session: &mut Session,
+        stage: Stage,
+        confirmed_writes: u8,
+    ) -> Result<(), ApplyError<U::Error>> {
+        let result = self.read_inner(address, 6, session);
+        let raw = self.finish(result).map_err(|error| ApplyError {
+            stage,
+            confirmed_writes,
+            cause: ApplyCause::Bus(error),
+        })?;
+        let pins = registers::Ioin::from_observed(raw);
+        let cause = if pins.enn() == 0 {
+            ApplyCause::EnablePinActive
+        } else if pins.spread_en() != 0 {
+            ApplyCause::SpreadPinHigh
+        } else {
+            return Ok(());
+        };
+        if confirmed_writes != 0 {
+            self.invalidate();
+        }
+        Err(ApplyError { stage, confirmed_writes, cause })
+    }
+
+    fn config_write<W: Writable>(
+        &mut self,
+        address: Address,
+        value: W,
+        session: &mut Session,
+    ) -> Result<(), BusError<U::Error>> {
+        let raw = value.encode().map_err(BusError::Register)?;
+        // Separate logical sample sequence for each confirmed register write.
+        self.begin(address)?;
+        self.record_requested(address, W::ADDRESS, raw);
+        let result = self.verified_write(address, W::ADDRESS, raw, W::READBACK_MASK, session);
         self.finish(result)
     }
 
