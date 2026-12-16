@@ -4,7 +4,7 @@
 
 use core::panic::PanicInfo;
 use esp_hal::{
-    gpio::{Event, Flex, Level, Output, OutputConfig, Pull},
+    gpio::{Event, Input, InputConfig, Level, Output, OutputConfig, Pull},
     time::Instant,
     uart::{Config, Uart, UartInterrupt},
 };
@@ -60,8 +60,8 @@ fn main() -> ! {
     let _enn = Output::new(p.GPIO8, Level::High, OutputConfig::default());
     let _step = Output::new(p.GPIO9, Level::Low, OutputConfig::default());
     let mut marker = Output::new(p.GPIO7, Level::Low, OutputConfig::default());
-    let mut monitor = Flex::new(p.GPIO6);
-    monitor.set_as_input(Pull::None);
+    let mut monitor =
+        Input::new(p.GPIO6, InputConfig::default().with_pull(Pull::None)).into_flex();
     let mut uart = match Uart::new(p.UART1, Config::default().with_baudrate(BAUD)) {
         Ok(uart) => uart.with_tx(p.GPIO4).with_rx(p.GPIO5),
         Err(error) => {
@@ -70,7 +70,10 @@ fn main() -> ! {
         }
     };
 
-    println!("probe baud={} tmc_read={} delay_us={}", BAUD, TMC_READ, INJECT_DELAY_US);
+    println!(
+        "probe baud={} tmc_read={} delay_us={}",
+        BAUD, TMC_READ, INJECT_DELAY_US
+    );
 
     // Two fixed frames for loopback; a genuine TMC read only in bus mode.
     let request = read_request();
@@ -90,7 +93,7 @@ fn main() -> ! {
         let mut full = false;
         let mut stale = [0u8; 128];
         match uart.read_buffered(&mut stale) {
-            Ok(0) if uart.write_ready() => {}
+            Ok(0) => {}
             Ok(count) => {
                 println!("PRECONDITION_FAILED rx={}", count);
                 break;
@@ -99,6 +102,10 @@ fn main() -> ! {
                 println!("PRECONDITION_RX_ERROR: {:?}", error);
                 break;
             }
+        }
+        if !uart.write_ready() {
+            println!("PRECONDITION_TX_NOT_READY");
+            break;
         }
         uart.clear_interrupts(UartInterrupt::TxDone.into());
         if uart.interrupts().contains(UartInterrupt::TxDone) {
@@ -172,9 +179,13 @@ fn main() -> ! {
             frame.len(), start, submitted, done, ended, count, rx_error, full, edge
         );
         for i in 0..count {
-            println!("RX index={} byte={:02x} observed_us={}", i, bytes[i], timestamps[i]);
+            println!(
+                "RX index={} byte={:02x} observed_us={}",
+                i, bytes[i], timestamps[i]
+            );
         }
-        if done.is_none() || rx_error.is_some() || full || ended.saturating_sub(start) < CAPTURE_US {
+        if done.is_none() || rx_error.is_some() || full || ended.saturating_sub(start) < CAPTURE_US
+        {
             println!("CAPTURE_INCOMPLETE");
             break;
         }
@@ -202,7 +213,11 @@ fn main() -> ! {
         marker.set_low();
         println!(
             "IDLE elapsed_us={} high_start={} high_end={} edge={} complete={}",
-            elapsed, high_start, high_end, edge, elapsed >= IDLE_TEST_US
+            elapsed,
+            high_start,
+            high_end,
+            edge,
+            elapsed >= IDLE_TEST_US
         );
         if elapsed < IDLE_TEST_US {
             println!("IDLE_INCOMPLETE");
