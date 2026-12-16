@@ -2,7 +2,7 @@
 
 Independent, hardware-agnostic Rust driver for the Trinamic TMC2209 stepper motor driver.
 
-**Status:** TMC-00–04 independently qualified. Initialization-only UART bus implemented; TMC-05 qualification pending. No Ready state, ordinary transactions, hardware adapter or motor control.
+**Status:** TMC-00–05 independently qualified. Typed register representation implemented; TMC-06 qualification pending. No Ready state or ordinary transactions.
 
 ## Design goals
 
