@@ -115,10 +115,16 @@ fn velocity_setting_invariants() {
         let setting = velocity::decode(code, u32::MAX).unwrap();
         assert_eq!(setting.code(), code);
         let speed = setting.magnitude_microsteps_per_second();
-        assert_eq!(speed.numerator(), u128::from(code.unsigned_abs()) * u128::from(u32::MAX));
+        assert_eq!(
+            speed.numerator(),
+            u128::from(code.unsigned_abs()) * u128::from(u32::MAX)
+        );
         assert_eq!(speed.denominator(), 1 << 24);
         let rpm = velocity::magnitude_rpm(setting, u32::MAX, 256).unwrap();
-        assert_eq!(rpm.denominator(), (1u128 << 24) * u128::from(u32::MAX) * 256);
+        assert_eq!(
+            rpm.denominator(),
+            (1u128 << 24) * u128::from(u32::MAX) * 256
+        );
         assert_eq!(rpm.numerator(), speed.numerator() * 60);
         assert_eq!(speed.numerator() == 0, code == 0);
     }
@@ -129,11 +135,17 @@ fn full_scale_fractional_limits() {
     let model = CurrentModel::new(123_457, Vsense::High, Reference::Internal).unwrap();
     let full = model.estimate(31).unwrap();
     assert_eq!(full.peak_microamps.floor(), 2_265_487);
-    assert_eq!(model.peak_limit(2_265_488), Err(ConversionError::AboveMaximum));
+    assert_eq!(
+        model.peak_limit(2_265_488),
+        Err(ConversionError::AboveMaximum)
+    );
     assert_eq!(model.peak_limit(2_265_487).unwrap().code, 30);
     let rms_floor = u32::try_from(full.rms_lower_microamps.floor()).unwrap();
     assert_eq!(model.rms_limit(rms_floor).unwrap().code, 30);
-    assert_eq!(model.rms_limit(rms_floor + 1), Err(ConversionError::AboveMaximum));
+    assert_eq!(
+        model.rms_limit(rms_floor + 1),
+        Err(ConversionError::AboveMaximum)
+    );
 
     let zero = CurrentModel::new(110_000, Vsense::Low, Reference::AnalogMicrovolts(0)).unwrap();
     assert_eq!(zero.peak_limit(0).unwrap().code, 31);
