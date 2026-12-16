@@ -11,6 +11,7 @@ pub mod crc;
 pub mod datagram;
 pub mod decoder;
 pub mod driver;
+pub mod helpers;
 pub mod registers;
 
 pub mod transport;
