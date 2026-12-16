@@ -11,7 +11,10 @@ pub enum Vsense {
 
 impl Vsense {
     pub const fn microvolts(self) -> u32 {
-        match self { Self::High => 325_000, Self::Low => 180_000 }
+        match self {
+            Self::High => 325_000,
+            Self::Low => 180_000,
+        }
     }
 }
 
@@ -48,27 +51,53 @@ pub struct CurrentSetting {
 }
 
 impl CurrentModel {
-    pub fn new(sense_microohms: u32, vsense: Vsense, reference: Reference) -> Result<Self, ConversionError> {
-        if sense_microohms == 0 { return Err(ConversionError::ZeroParameter); }
-        if let Reference::AnalogMicrovolts(value) = reference {
-            if value > 2_500_000 { return Err(ConversionError::OutOfRange); }
+    pub fn new(
+        sense_microohms: u32,
+        vsense: Vsense,
+        reference: Reference,
+    ) -> Result<Self, ConversionError> {
+        if sense_microohms == 0 {
+            return Err(ConversionError::ZeroParameter);
         }
-        Ok(Self { sense_microohms, vsense, reference })
+        if let Reference::AnalogMicrovolts(value) = reference {
+            if value > 2_500_000 {
+                return Err(ConversionError::OutOfRange);
+            }
+        }
+        Ok(Self {
+            sense_microohms,
+            vsense,
+            reference,
+        })
     }
 
     pub fn estimate(self, code: u8) -> Result<CurrentEstimate, ConversionError> {
-        if code > 31 { return Err(ConversionError::OutOfRange); }
+        if code > 31 {
+            return Err(ConversionError::OutOfRange);
+        }
         let reference = match self.reference {
             Reference::Internal => 2_500_000,
             Reference::AnalogMicrovolts(value) => value,
         };
-        let numerator = (u128::from(code) + 1) * u128::from(self.vsense.microvolts())
-            * u128::from(reference) * 1_000_000;
+        let numerator = (u128::from(code) + 1)
+            * u128::from(self.vsense.microvolts())
+            * u128::from(reference)
+            * 1_000_000;
         let denominator = 32 * (u128::from(self.sense_microohms) + 20_000) * 2_500_000;
         // 1.414213562373095048 < sqrt(2) < 1.414213562373095049.
-        let lower = Ratio::new(numerator * 1_000_000_000_000_000_000, denominator * 1_414_213_562_373_095_049);
-        let upper = Ratio::new(numerator * 1_000_000_000_000_000_000, denominator * 1_414_213_562_373_095_048);
-        Ok(CurrentEstimate { peak_microamps: Ratio::new(numerator, denominator), rms_lower_microamps: lower, rms_upper_microamps: upper })
+        let lower = Ratio::new(
+            numerator * 1_000_000_000_000_000_000,
+            denominator * 1_414_213_562_373_095_049,
+        );
+        let upper = Ratio::new(
+            numerator * 1_000_000_000_000_000_000,
+            denominator * 1_414_213_562_373_095_048,
+        );
+        Ok(CurrentEstimate {
+            peak_microamps: Ratio::new(numerator, denominator),
+            rms_lower_microamps: lower,
+            rms_upper_microamps: upper,
+        })
     }
 
     /// Highest code whose conservative nominal RMS upper bound is <= limit.

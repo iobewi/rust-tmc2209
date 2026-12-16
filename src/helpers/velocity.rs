@@ -14,39 +14,84 @@ pub struct VelocitySetting {
 }
 
 pub fn decode(code: i32, clock_hz: u32) -> Result<VelocitySetting, ConversionError> {
-    if clock_hz == 0 { return Err(ConversionError::ZeroParameter); }
-    if u128::from(code.unsigned_abs()) > MAX_CODE { return Err(ConversionError::OutOfRange); }
-    Ok(VelocitySetting { code, magnitude_microsteps_per_second: Ratio::new(u128::from(code.unsigned_abs()) * u128::from(clock_hz), SCALE) })
+    if clock_hz == 0 {
+        return Err(ConversionError::ZeroParameter);
+    }
+    if u128::from(code.unsigned_abs()) > MAX_CODE {
+        return Err(ConversionError::OutOfRange);
+    }
+    Ok(VelocitySetting {
+        code,
+        magnitude_microsteps_per_second: Ratio::new(
+            u128::from(code.unsigned_abs()) * u128::from(clock_hz),
+            SCALE,
+        ),
+    })
 }
 
 /// Requested signed milli-microsteps/s, nearest representable code,
 /// ties away from zero. Reject nonzero requests quantized to STEP mode.
-pub fn from_milli_microsteps_per_second(speed: i64, clock_hz: u32) -> Result<VelocitySetting, ConversionError> {
-    if clock_hz == 0 { return Err(ConversionError::ZeroParameter); }
-    let magnitude = Ratio::new(u128::from(speed.unsigned_abs()) * SCALE, u128::from(clock_hz) * 1000);
+pub fn from_milli_microsteps_per_second(
+    speed: i64,
+    clock_hz: u32,
+) -> Result<VelocitySetting, ConversionError> {
+    if clock_hz == 0 {
+        return Err(ConversionError::ZeroParameter);
+    }
+    let magnitude = Ratio::new(
+        u128::from(speed.unsigned_abs()) * SCALE,
+        u128::from(clock_hz) * 1000,
+    );
     encode_magnitude(magnitude, speed < 0, clock_hz)
 }
 
-fn encode_magnitude(magnitude: Ratio, negative: bool, clock_hz: u32) -> Result<VelocitySetting, ConversionError> {
-    if magnitude.numerator() > MAX_CODE * magnitude.denominator() { return Err(ConversionError::AboveMaximum); }
+fn encode_magnitude(
+    magnitude: Ratio,
+    negative: bool,
+    clock_hz: u32,
+) -> Result<VelocitySetting, ConversionError> {
+    if magnitude.numerator() > MAX_CODE * magnitude.denominator() {
+        return Err(ConversionError::AboveMaximum);
+    }
     let rounded = magnitude.nearest();
-    if rounded == 0 && magnitude.numerator() != 0 { return Err(ConversionError::BelowMinimum); }
+    if rounded == 0 && magnitude.numerator() != 0 {
+        return Err(ConversionError::BelowMinimum);
+    }
     let code = i32::try_from(rounded).map_err(|_| ConversionError::AboveMaximum)?;
     decode(if negative { -code } else { code }, clock_hz)
 }
 
 /// Signed milli-RPM, full steps per revolution and selected microsteps.
-pub fn from_milli_rpm(speed: i64, clock_hz: u32, fullsteps_per_revolution: u32, microsteps: u16) -> Result<VelocitySetting, ConversionError> {
-    if clock_hz == 0 || fullsteps_per_revolution == 0 { return Err(ConversionError::ZeroParameter); }
+pub fn from_milli_rpm(
+    speed: i64,
+    clock_hz: u32,
+    fullsteps_per_revolution: u32,
+    microsteps: u16,
+) -> Result<VelocitySetting, ConversionError> {
+    if clock_hz == 0 || fullsteps_per_revolution == 0 {
+        return Err(ConversionError::ZeroParameter);
+    }
     microsteps::to_mres(microsteps)?;
-    let numerator = u128::from(speed.unsigned_abs()) * u128::from(fullsteps_per_revolution) * u128::from(microsteps) * SCALE;
+    let numerator = u128::from(speed.unsigned_abs())
+        * u128::from(fullsteps_per_revolution)
+        * u128::from(microsteps)
+        * SCALE;
     let denominator = 60_000 * u128::from(clock_hz);
     encode_magnitude(Ratio::new(numerator, denominator), speed < 0, clock_hz)
 }
 
-pub fn magnitude_rpm(setting: VelocitySetting, fullsteps_per_revolution: u32, microsteps: u16) -> Result<Ratio, ConversionError> {
-    if fullsteps_per_revolution == 0 { return Err(ConversionError::ZeroParameter); }
+pub fn magnitude_rpm(
+    setting: VelocitySetting,
+    fullsteps_per_revolution: u32,
+    microsteps: u16,
+) -> Result<Ratio, ConversionError> {
+    if fullsteps_per_revolution == 0 {
+        return Err(ConversionError::ZeroParameter);
+    }
     microsteps::to_mres(microsteps)?;
     let speed = setting.magnitude_microsteps_per_second;
-    Ok(Ratio::new(speed.numerator() * 60, speed.denominator() * u128::from(fullsteps_per_revolution) * u128::from(microsteps)))
+    Ok(Ratio::new(
+        speed.numerator() * 60,
+        speed.denominator() * u128::from(fullsteps_per_revolution) * u128::from(microsteps),
+    ))
 }
