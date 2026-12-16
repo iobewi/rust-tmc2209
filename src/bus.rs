@@ -443,7 +443,8 @@ impl<U: Uart> Bus<U> {
         let before = self.check_reset(address, session)?;
         macro_rules! read_sample {
             ($register:ident) => {{
-                let word = self.raw_read(address, registers::$register::DESCRIPTOR.address, session)?;
+                let word =
+                    self.raw_read(address, registers::$register::DESCRIPTOR.address, session)?;
                 registers::$register::from_observed(word)
             }};
         }
@@ -1743,8 +1744,18 @@ mod verified_tests {
             .collect();
         assert_eq!(
             actual,
-            [(0, 1), (0, 0x6f), (0, 6), (0, 0x41), (0, 0x12),
-             (0, 0x6a), (0, 0x6b), (0, 0x71), (0, 0x72), (0, 1)]
+            [
+                (0, 1),
+                (0, 0x6f),
+                (0, 6),
+                (0, 0x41),
+                (0, 0x12),
+                (0, 0x6a),
+                (0, 0x6b),
+                (0, 0x71),
+                (0, 0x72),
+                (0, 1)
+            ]
         );
         assert_eq!(model.counter[0], 3);
         assert_eq!(model.counter[1], 3);
@@ -1781,7 +1792,13 @@ mod verified_tests {
         let mut bus = make(Model::default());
         bus.initialize(budget()).unwrap();
         assert_eq!(
-            bus.diagnostics(address, Budget { total_polls: 500, ..budget() }),
+            bus.diagnostics(
+                address,
+                Budget {
+                    total_polls: 500,
+                    ..budget()
+                }
+            ),
             Err(BusError::Transport(Error::PollBudget))
         );
         assert_eq!(bus.state(), State::Recovering);

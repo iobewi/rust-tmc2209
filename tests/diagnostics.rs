@@ -69,9 +69,15 @@ fn stall_encoding_and_step_saturation() {
         StallSample::InvalidEncoding(1 << 31)
     );
     for raw in [0, 1, 0xffffe] {
-        assert_eq!(StepSample::from(Tstep::from_observed(raw)), StepSample::Count(raw));
+        assert_eq!(
+            StepSample::from(Tstep::from_observed(raw)),
+            StepSample::Count(raw)
+        );
     }
-    assert_eq!(StepSample::from(Tstep::from_observed(0xfffff)), StepSample::Saturated);
+    assert_eq!(
+        StepSample::from(Tstep::from_observed(0xfffff)),
+        StepSample::Saturated
+    );
 }
 
 #[test]
