@@ -767,3 +767,200 @@ mod tests {
         assert!(bus.transport.into_inner().frames.is_empty());
     }
 }
+
+#[cfg(test)]
+mod verified_tests {
+    use super::*;
+    use crate::{crc::crc8, registers::{Gconf, IholdIrun, Ioin}, transport::Progress};
+    extern crate std;
+    use std::vec::Vec;
+
+    struct Model {
+        time: Tick,
+        end: Tick,
+        counter: [u8; 4],
+        status: [u32; 4],
+        words: [[u32; 128]; 4],
+        rx: [u8; 8],
+        offset: usize,
+        frames: Vec<(u8, u8, u32)>,
+        drop_write: Option<u8>,
+        mismatch: bool,
+        reset_after_write: bool,
+    }
+
+    impl Default for Model {
+        fn default() -> Self {
+            Self {
+                time: 0,
+                end: 0,
+                counter: [0; 4],
+                status: [1; 4],
+                words: [[0; 128]; 4],
+                rx: [0; 8],
+                offset: 8,
+                frames: Vec::new(),
+                drop_write: None,
+                mismatch: false,
+                reset_after_write: false,
+            }
+        }
+    }
+
+    impl Uart for Model {
+        type Error = ();
+
+        fn now(&mut self) -> Tick { self.time }
+
+        fn arm_rx(&mut self) -> Result<(), Self::Error> {
+            self.offset = 8;
+            Ok(())
+        }
+
+        fn try_write(&mut self, bytes: &[u8]) -> Result<usize, Self::Error> {
+            let node = usize::from(bytes[1]);
+            let register = bytes[2] & 0x7f;
+            let index = usize::from(register);
+            self.time += (bytes.len() as u64) * 10;
+            self.end = self.time;
+            if bytes.len() == 8 {
+                let value = u32::from_be_bytes([bytes[3], bytes[4], bytes[5], bytes[6]]);
+                self.frames.push((bytes[1], bytes[2], value));
+                if self.drop_write != Some(register) {
+                    self.counter[node] = self.counter[node].wrapping_add(1);
+                    if register == 1 {
+                        self.status[node] &= !value;
+                    } else if !self.mismatch {
+                        self.words[node][index] = value;
+                    }
+                    if self.reset_after_write && register != 1 {
+                        self.status[node] |= 1;
+                    }
+                }
+            } else {
+                self.frames.push((bytes[1], register, 0));
+                let value = match register {
+                    1 => self.status[node],
+                    2 => u32::from(self.counter[node]),
+                    _ => self.words[node][index],
+                };
+                let [a, b, c, d] = value.to_be_bytes();
+                self.rx = [5, 255, register, a, b, c, d, 0];
+                self.rx[7] = crc8(&self.rx[..7]);
+                self.offset = 0;
+            }
+            Ok(bytes.len())
+        }
+
+        fn try_read(&mut self, bytes: &mut [u8]) -> Result<usize, Self::Error> {
+            if self.offset == 8 {
+                self.time += 1;
+                return Ok(0);
+            }
+            bytes[0] = self.rx[self.offset];
+            self.offset += 1;
+            Ok(1)
+        }
+
+        fn try_tx_complete(&mut self) -> Result<Progress<Tick>, Self::Error> {
+            Ok(Progress::Complete(self.end))
+        }
+
+        fn try_cancel(&mut self) -> Result<Progress<Tick>, Self::Error> {
+            Ok(Progress::Complete(self.end))
+        }
+
+        fn try_drain(&mut self, through: Tick) -> Result<Progress<()>, Self::Error> {
+            self.time = self.time.max(through);
+            self.offset = 8;
+            Ok(Progress::Complete(()))
+        }
+
+        fn try_idle(&mut self, _from: Tick, through: Tick) -> Result<Progress<()>, Self::Error> {
+            self.time = self.time.max(through);
+            Ok(Progress::Complete(()))
+        }
+    }
+
+    fn budget() -> Budget {
+        Budget { deadline: 1_000_000, total_polls: 100_000, stage_polls: 20 }
+    }
+
+    fn make(model: Model) -> Bus<Model> {
+        Bus::new(
+            Transport::new(model),
+            &[Address::new(0).unwrap(), Address::new(1).unwrap()],
+            Timing { bit: 1, gaps: 7, margin: 3, delivery: 5 },
+            Echo::Absent,
+        ).unwrap()
+    }
+
+    #[test]
+    fn initialize_all_then_typed_transactions() {
+        let address = Address::new(0).unwrap();
+        let mut bus = make(Model::default());
+        assert_eq!(bus.read::<Ioin>(address, budget()), Err(BusError::State));
+        bus.initialize(budget()).unwrap();
+        assert_eq!(bus.state(), State::Ready);
+        assert_eq!(bus.initial_reset(address), Some(true));
+        assert_eq!(bus.shadow(address, 3).unwrap().accepted.unwrap().value, 0x200);
+        assert_eq!(bus.shadow(address, 3).unwrap().observed, None);
+        let value = Gconf::from_write(0x101).unwrap();
+        bus.write(address, value, budget()).unwrap();
+        let shadow = bus.shadow(address, 0).unwrap();
+        assert_eq!(shadow.requested, Some(0x101));
+        assert_eq!(shadow.accepted.unwrap().value, 0x101);
+        assert_eq!(shadow.observed.unwrap().value, 0x101);
+        assert_eq!(bus.read::<Gconf>(address, budget()).unwrap().raw(), 0x101);
+        let model = bus.transport.into_inner();
+        assert_eq!(&model.frames[..2], &[(0, 0x83, 0x200), (1, 0x83, 0x200)]);
+        assert_eq!(model.frames.iter().filter(|frame| frame.1 == 0x81).count(), 2);
+    }
+
+    #[test]
+    fn counter_wrap_and_all_deltas() {
+        for before in 0..=u8::MAX {
+            for after in 0..=u8::MAX {
+                assert_eq!(Bus::<Model>::verify_delta(before, after).is_ok(), after == before.wrapping_add(1));
+            }
+        }
+        let mut bus = make(Model { counter: [253; 4], ..Model::default() });
+        bus.initialize(budget()).unwrap();
+        assert_eq!(bus.shadow(Address::new(0).unwrap(), 2).unwrap().observed.unwrap().value, 0);
+    }
+
+    #[test]
+    fn lost_write_blocks_ready_and_invalidates() {
+        let mut bus = make(Model { drop_write: Some(3), ..Model::default() });
+        assert!(matches!(bus.initialize(budget()), Err(BusError::UncertainWrite(WriteFailure::CounterDelta { .. }))));
+        assert_eq!(bus.state(), State::Recovering);
+        assert_eq!(bus.shadow(Address::new(0).unwrap(), 3).unwrap().accepted, None);
+        bus.recover(budget()).unwrap();
+        assert_eq!(bus.state(), State::Uninitialized);
+    }
+
+    #[test]
+    fn reset_after_write_is_uncertain() {
+        let mut bus = make(Model { reset_after_write: true, ..Model::default() });
+        assert!(matches!(bus.initialize(budget()), Err(BusError::UncertainWrite(WriteFailure::ResetDetected(_)))));
+        assert_eq!(bus.state(), State::Recovering);
+    }
+
+    #[test]
+    fn ordinary_write_mismatch_and_w1c_policy() {
+        let address = Address::new(0).unwrap();
+        let mut bus = make(Model { mismatch: true, ..Model::default() });
+        bus.initialize(budget()).unwrap();
+        assert_eq!(bus.clear_status(address, GstatClear::new(true, false), budget()), Err(BusError::ResetClearForbidden));
+        bus.clear_status(address, GstatClear::new(false, true), budget()).unwrap();
+        assert_eq!(bus.shadow(address, 1).unwrap().accepted, None);
+        bus.write(address, IholdIrun::from_write(0x1f00).unwrap(), budget()).unwrap();
+        assert!(matches!(bus.write(address, Gconf::from_write(0x101).unwrap(), budget()), Err(BusError::UncertainWrite(WriteFailure::ReadbackMismatch { .. }))));
+        assert_eq!(bus.state(), State::Recovering);
+        assert_eq!(bus.shadow(address, 0x10).unwrap().accepted, None);
+        assert_eq!(bus.shadow(Address::new(1).unwrap(), 3).unwrap().accepted, None);
+        assert_eq!(bus.shadow(address, 0).unwrap().requested, Some(0x101));
+        let model = bus.transport.into_inner();
+        assert_eq!(model.frames.iter().filter(|frame| frame.1 == 0x80).count(), 1);
+    }
+}
