@@ -67,3 +67,29 @@ Accept explicit board parameters (sense resistor, clock and applicable reference
 ## Hardware integration
 
 Qualification uses two BTT V1.3 modules on a shared UART with distinct hardware addresses and independently controlled STEP/DIR/ENN. Connect both P1A.5 (UART_RX/PDN_UART) to the common bus, leave P1A.4 (UART_TX) isolated with R10 unpopulated, connect master RX directly and TX via 1 kohm as in figure 4.1. Use common ground and compatible VIO (3.3 V for ESP32-P4); MS1/MS2 select addresses 0 and 1 (00 and 01 with MS1 the low bit). Keep ENN high during configuration; application controls safe activation. UART loss does not guarantee stopping an actuator. Board wiring, power supply, bulk decoupling and signal timing must be validated on the bench before power-stage tests.
+
+### TMC-07 readback and transaction evidence
+
+Ordinary NODECONF writes require SENDDELAY >= 2 for multiple nodes.
+An IFCNT word with nonzero reserved bits is rejected, not truncated.
+Empty W1C commands are rejected. The initialization sequence ends with
+a guarded GSTAT sweep of every configured node. This is not an atomic
+snapshot: resets after the final check of a node may be unobservable.
+Stable supplies and exclusive master remain prerequisites.
+
+For CHOPCONF, a fresh guarded GCONF read establishes mstep_reg_select
+within the same transaction. Compare all writable bits except MRES
+when the selector is zero (pin selection). For GCONF, exclude
+en_SpreadCycle from the comparison because the SPREAD input may affect
+the observed mode. Preserve the full readback, including those fields.
+Accepted records the acknowledged datagram, not proof of effective
+pin-dependent configuration. Pin states and power must remain stable
+during transactions; the adapter must establish timing bounds over
+all supported clock/configuration changes, including FACTORY_CONF.
+Physical readback semantics remain a TMC-12 verification item.
+
+Before the target write has potentially produced effects, return the
+original error. A successful zero-count adapter write establishes no
+progress; an adapter error or invalid count cannot prove no effect.
+After possible effects, return UncertainWrite without replay. All
+transaction failures still invalidate evidence and require recovery.
