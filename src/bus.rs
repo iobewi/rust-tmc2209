@@ -488,10 +488,15 @@ impl<U: Uart> Bus<U> {
         macro_rules! apply {
             ($stage:ident, $value:expr) => {{
                 self.config_write(address, $value, &mut session)
-                    .map_err(|error| ApplyError {
-                        stage: Stage::$stage,
-                        confirmed_writes: confirmed,
-                        cause: ApplyCause::Bus(error),
+                    .map_err(|error| {
+                        if confirmed != 0 {
+                            self.invalidate();
+                        }
+                        ApplyError {
+                            stage: Stage::$stage,
+                            confirmed_writes: confirmed,
+                            cause: ApplyCause::Bus(error),
+                        }
                     })?;
                 confirmed += 1;
             }};
@@ -1018,10 +1023,9 @@ mod verified_tests {
     use super::*;
     use crate::{
         config::{ChopperMode, MotionMode, MotorConfig},
-        helpers::current::{Reference, Vsense},
-        registers::Pwmconf,
         crc::crc8,
-        registers::{Chopconf, Gconf, IholdIrun, Ioin, Nodeconf},
+        helpers::current::{Reference, Vsense},
+        registers::{Chopconf, Gconf, IholdIrun, Ioin, Nodeconf, Pwmconf},
         transport::Progress,
     };
     extern crate std;
@@ -1598,5 +1602,31 @@ mod verified_tests {
                     | BusError::UncertainWrite(WriteFailure::Transport(Error::PollBudget))
             )
         ));
+    }
+
+    #[test]
+    fn config_sequence_exhaustion_invalidates_partial_application() {
+        let address = Address::new(0).unwrap();
+        let other = Address::new(1).unwrap();
+        let mut model = Model::default();
+        model.words[0][6] = 1;
+        let mut bus = make(model);
+        bus.initialize(budget()).unwrap();
+        bus.sequence = u64::MAX - 3;
+        assert_eq!(
+            bus.apply_config(address, &motor_config(), budget()),
+            Err(ApplyError {
+                stage: Stage::DisableCoolstep,
+                confirmed_writes: 2,
+                cause: ApplyCause::Bus(BusError::EpochExhausted),
+            })
+        );
+        assert_eq!(bus.state(), State::Recovering);
+        assert_eq!(bus.shadow(address, 0x6c).unwrap().accepted, None);
+        assert_eq!(bus.shadow(other, 3).unwrap().accepted, None);
+        assert_eq!(bus.shadow(address, 0x6c).unwrap().observed, None);
+        let model = bus.transport.into_inner();
+        assert_eq!(model.counter[0], 5);
+        assert!(!model.frames.iter().any(|frame| frame.1 == 0xc2));
     }
 }

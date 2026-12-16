@@ -46,3 +46,27 @@ changes during independent qualification. PASS/FAIL/BLOCKED.
 
 Expected 53 runtime tests (46 historical, 4 configuration integration,
 3 bus application unit tests) plus one historical compile-fail doctest.
+
+## Corrective differential qualification
+
+Original qualification evidence remains applicable to unchanged code.
+Check the foundation commands, both CI runs and all 56 runtime tests
+(46 historical, 10 new) plus one compile-fail doctest. Stop on failure.
+
+- StealthChop requires TPOWERDOWN >= 2 for PWM_OFS_AUTO (AT#1),
+  independently of PWM_AUTOGRAD and hold/run equality. This profile
+  deliberately imposes the same minimum even when IHOLD equals IRUN.
+  Exercise codes 0, 1, 2, both autograd settings, equal and unequal
+  currents, and a SpreadCycle control.
+- StealthChop with IHOLD code zero and FREEWHEEL nonzero is rejected
+  (all three nonzero settings). Other hold codes and SpreadCycle are
+  unaffected. Check the code rather than the requested microamp value.
+- A logical sequence exhaustion after any confirmed write invalidates
+  all accepted and observed shadows and enters Recovering. Preserve
+  the stage, confirmed prefix and EpochExhausted error. Check no
+  further traffic and no rollback. Use a private test harness.
+- Check exact rustfmt, including import ordering. Verify the diff is
+  confined to these corrections and permanent regression tests.
+- Representative application success, preflight failure, lost write
+  and cumulative budget exhaustion suffice; no exhaustive historical
+  oracle replay required. Existing permanent tests must all pass.

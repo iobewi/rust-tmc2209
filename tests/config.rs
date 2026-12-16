@@ -112,3 +112,42 @@ fn stall_window_and_coolstep_current() {
     input.chopper = ChopperMode::SpreadCycle;
     assert_eq!(input.prepare(), Err(ConfigError::StallMode));
 }
+
+#[test]
+fn automatic_offset_tuning_requires_powerdown() {
+    for autograd in 0..=1 {
+        for equal_currents in [false, true] {
+            let mut input = config();
+            input.pwmconf = input.pwmconf.with_pwm_autograd(autograd).unwrap();
+            if equal_currents {
+                input.hold_rms_microamps = input.run_rms_microamps;
+            }
+            for delay in [0, 20_000] {
+                input.powerdown_min_microseconds = delay;
+                assert_eq!(input.prepare(), Err(ConfigError::AutomaticTuningDelay));
+            }
+            input.powerdown_min_microseconds = 22_000;
+            assert_eq!(input.prepare().unwrap().powerdown().value(), 2);
+            input.chopper = ChopperMode::SpreadCycle;
+            input.powerdown_min_microseconds = 0;
+            assert_eq!(input.prepare().unwrap().powerdown().value(), 0);
+        }
+    }
+}
+
+#[test]
+fn zero_hold_code_freewheel_is_excluded_in_stealthchop() {
+    let mut input = config();
+    input.hold_rms_microamps = 60_000;
+    assert_eq!(input.prepare().unwrap().hold().code, 0);
+    for freewheel in 1..=3 {
+        input.pwmconf = input.pwmconf.with_freewheel(freewheel).unwrap();
+        assert_eq!(input.prepare(), Err(ConfigError::UnsupportedFreewheel));
+        input.chopper = ChopperMode::SpreadCycle;
+        assert_eq!(input.prepare().unwrap().hold().code, 0);
+        input.chopper = config().chopper;
+        input.hold_rms_microamps = 450_000;
+        assert_eq!(input.prepare().unwrap().hold().code, 7);
+        input.hold_rms_microamps = 60_000;
+    }
+}

@@ -70,6 +70,7 @@ pub enum ConfigError {
     EmptyStallWindow,
     CoolstepCurrent,
     UnsupportedPwmMode,
+    UnsupportedFreewheel,
 }
 
 impl From<ConversionError> for ConfigError {
@@ -158,6 +159,10 @@ impl MotorConfig {
     /// external sensing, register-selected MRES and stable low SPREAD input.
     /// StealthChop requires current-feedback autoscale; feed-forward voltage
     /// operation is deliberately excluded from this current-limit profile.
+    /// All StealthChop configurations require TPOWERDOWN >= 2 for AT#1,
+    /// even with fixed PWM_GRAD or equal run and hold currents.
+    /// Zero-code hold with nonzero FREEWHEEL is excluded because its
+    /// standstill behavior cannot be represented by the hold current estimate.
     pub fn prepare(self) -> Result<PreparedConfig, ConfigError> {
         if self.hold_rms_microamps > self.run_rms_microamps {
             return Err(ConfigError::HoldAboveRun);
@@ -193,8 +198,11 @@ impl MotorConfig {
                 if self.pwmconf.pwm_autoscale() == 0 {
                     return Err(ConfigError::UnsupportedPwmMode);
                 }
-                if self.pwmconf.pwm_autograd() != 0 && powerdown.code < 2 {
+                if powerdown.code < 2 {
                     return Err(ConfigError::AutomaticTuningDelay);
+                }
+                if hold.code == 0 && self.pwmconf.freewheel() != 0 {
+                    return Err(ConfigError::UnsupportedFreewheel);
                 }
                 let threshold = match upper_step_millihz {
                     Some(speed) => timing::threshold(speed, self.clock_hz, self.microsteps)?,
