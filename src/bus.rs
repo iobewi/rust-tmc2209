@@ -129,8 +129,8 @@ impl<U: Uart> Bus<U> {
         for raw in 0..4 {
             if self.topology & (1 << raw) != 0 {
                 let address = Address::new(raw).map_err(|_| BusError::Topology)?;
-                let frame = write_request(address, register, 0x200)
-                    .map_err(|_| BusError::Encoding)?;
+                let frame =
+                    write_request(address, register, 0x200).map_err(|_| BusError::Encoding)?;
                 self.exchange(&frame, None, session)?;
             }
         }
@@ -178,7 +178,9 @@ impl<U: Uart> Bus<U> {
         session: &mut Session,
     ) -> Result<Option<u32>, BusError<U::Error>> {
         let limit = session.limit(session.budget.deadline)?;
-        self.transport.arm_rx(limit).map_err(Self::transport_error)?;
+        self.transport
+            .arm_rx(limit)
+            .map_err(Self::transport_error)?;
         let limit = session.limit(session.budget.deadline)?;
         self.transport
             .write_all(frame, limit)
