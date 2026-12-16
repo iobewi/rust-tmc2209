@@ -25,3 +25,17 @@ Run foundation commands and all tests, including registers. No transport
 changes or Ready state. Record exact SHA, oracle, inputs, counts,
 expected/observed results, PASS/FAIL/BLOCKED. No changes or merge during
 independent qualification.
+
+## Differential addendum
+
+Requalify C/E/H/I/J and style, preserving previous acceptance. Test all
+8192 combinations of TOFF/TBL/HEND/HSTRT and setter/revalidation paths.
+Effective HEND = code-3, HSTRT = code+1. SG_RESULT physical values are
+even 0..510; raw observation remains unchanged. Exhaust all 1024 codes.
+OTP mode aliases must expose the conditional raw codes; compare reset
+evidence to independent tables for both modes and all relevant OTP codes.
+ResetEvidence known_mask distinguishes established bits from unknown
+readback; overview examples for CHOPCONF and PWMCONF are conflicting
+references, not authoritative reset words. No write permission follows
+from a reset prediction. Review MRES pin dependency and unspecified live
+status explicitly. Require fmt, strict clippy and all regressions to pass.

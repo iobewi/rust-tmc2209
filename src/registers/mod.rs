@@ -14,6 +14,10 @@ pub enum Access {
 pub enum Reset {
     Fixed(u32),
     Otp,
+    /// Fixed bits plus OTP-derived bits, with explicit detailed reset evidence.
+    MixedOtp,
+    /// Reset flag asserted, other status bits may change with hardware state.
+    ResetFlag,
     Live,
     Excluded,
 }
@@ -42,6 +46,7 @@ pub struct Descriptor {
 pub enum RegisterError {
     ReservedOrForbiddenBits,
     FieldRange,
+    FieldCombination,
 }
 
 fn signed(raw: u32, width: u8) -> i32 {
@@ -60,7 +65,7 @@ impl Gconf {
         access: Access::ReadWrite,
         defined_mask: 0x000003ff,
         write_mask: 0x000001ff,
-        reset: Reset::Otp,
+        reset: Reset::MixedOtp,
         fields: &[
         Field { name: "i_scale_analog", shift: 0, width: 1, min: 0, max: 1 },
         Field { name: "internal_rsense", shift: 1, width: 1, min: 0, max: 1 },
@@ -95,7 +100,7 @@ impl Gconf {
     }
 
     pub const fn i_scale_analog(self) -> u32 {
-        (self.0 >> 0) & 0x00000001
+        self.0 & 0x00000001
     }
     pub const fn internal_rsense(self) -> u32 {
         (self.0 >> 1) & 0x00000001
@@ -129,7 +134,7 @@ impl Gconf {
             return Err(RegisterError::FieldRange);
         }
         let bits = value & 0x00000001;
-        Self::from_write((self.0 & !0x00000001) | (bits << 0))
+        Self::from_write((self.0 & !0x00000001) | bits)
     }
     pub fn with_internal_rsense(self, value: u32) -> Result<Self, RegisterError> {
         if !(0..=1).contains(&value) {
@@ -200,7 +205,7 @@ impl Gstat {
         access: Access::WriteOneToClear,
         defined_mask: 0x00000007,
         write_mask: 0x00000003,
-        reset: Reset::Live,
+        reset: Reset::ResetFlag,
         fields: &[
         Field { name: "reset", shift: 0, width: 1, min: 0, max: 1 },
         Field { name: "drv_err", shift: 1, width: 1, min: 0, max: 1 },
@@ -216,7 +221,7 @@ impl Gstat {
     }
 
     pub const fn reset(self) -> u32 {
-        (self.0 >> 0) & 0x00000001
+        self.0 & 0x00000001
     }
     pub const fn drv_err(self) -> u32 {
         (self.0 >> 1) & 0x00000001
@@ -251,7 +256,7 @@ impl Ifcnt {
     }
 
     pub const fn count(self) -> u32 {
-        (self.0 >> 0) & 0x000000ff
+        self.0 & 0x000000ff
     }
 }
 
@@ -356,7 +361,7 @@ impl OtpRead {
     }
 
     pub const fn otp0(self) -> u32 {
-        (self.0 >> 0) & 0x000000ff
+        self.0 & 0x000000ff
     }
     pub const fn otp1(self) -> u32 {
         (self.0 >> 8) & 0x000000ff
@@ -365,7 +370,7 @@ impl OtpRead {
         (self.0 >> 16) & 0x000000ff
     }
     pub const fn fclktrim(self) -> u32 {
-        (self.0 >> 0) & 0x0000001f
+        self.0 & 0x0000001f
     }
     pub const fn ottrim(self) -> u32 {
         (self.0 >> 5) & 0x00000001
@@ -429,7 +434,7 @@ impl Ioin {
     }
 
     pub const fn enn(self) -> u32 {
-        (self.0 >> 0) & 0x00000001
+        self.0 & 0x00000001
     }
     pub const fn ms1(self) -> u32 {
         (self.0 >> 2) & 0x00000001
@@ -468,7 +473,7 @@ impl FactoryConf {
         access: Access::ReadWrite,
         defined_mask: 0x0000031f,
         write_mask: 0x0000031f,
-        reset: Reset::Otp,
+        reset: Reset::MixedOtp,
         fields: &[
         Field { name: "fclktrim", shift: 0, width: 5, min: 0, max: 31 },
         Field { name: "ottrim", shift: 8, width: 2, min: 0, max: 3 },
@@ -495,7 +500,7 @@ impl FactoryConf {
     }
 
     pub const fn fclktrim(self) -> u32 {
-        (self.0 >> 0) & 0x0000001f
+        self.0 & 0x0000001f
     }
     pub const fn ottrim(self) -> u32 {
         (self.0 >> 8) & 0x00000003
@@ -505,7 +510,7 @@ impl FactoryConf {
             return Err(RegisterError::FieldRange);
         }
         let bits = value & 0x0000001f;
-        Self::from_write((self.0 & !0x0000001f) | (bits << 0))
+        Self::from_write((self.0 & !0x0000001f) | bits)
     }
     pub fn with_ottrim(self, value: u32) -> Result<Self, RegisterError> {
         if !(0..=3).contains(&value) {
@@ -527,7 +532,7 @@ impl IholdIrun {
         access: Access::WriteOnly,
         defined_mask: 0x000f1f1f,
         write_mask: 0x000f1f1f,
-        reset: Reset::Otp,
+        reset: Reset::MixedOtp,
         fields: &[
         Field { name: "ihold", shift: 0, width: 5, min: 0, max: 31 },
         Field { name: "irun", shift: 8, width: 5, min: 0, max: 31 },
@@ -551,7 +556,7 @@ impl IholdIrun {
     }
 
     pub const fn ihold(self) -> u32 {
-        (self.0 >> 0) & 0x0000001f
+        self.0 & 0x0000001f
     }
     pub const fn irun(self) -> u32 {
         (self.0 >> 8) & 0x0000001f
@@ -564,7 +569,7 @@ impl IholdIrun {
             return Err(RegisterError::FieldRange);
         }
         let bits = value & 0x0000001f;
-        Self::from_write((self.0 & !0x0000001f) | (bits << 0))
+        Self::from_write((self.0 & !0x0000001f) | bits)
     }
     pub fn with_irun(self, value: u32) -> Result<Self, RegisterError> {
         if !(0..=31).contains(&value) {
@@ -615,14 +620,14 @@ impl Tpowerdown {
     }
 
     pub const fn value(self) -> u32 {
-        (self.0 >> 0) & 0x000000ff
+        self.0 & 0x000000ff
     }
     pub fn with_value(self, value: u32) -> Result<Self, RegisterError> {
         if !(0..=255).contains(&value) {
             return Err(RegisterError::FieldRange);
         }
         let bits = value & 0x000000ff;
-        Self::from_write((self.0 & !0x000000ff) | (bits << 0))
+        Self::from_write((self.0 & !0x000000ff) | bits)
     }
 }
 
@@ -651,7 +656,7 @@ impl Tstep {
     }
 
     pub const fn value(self) -> u32 {
-        (self.0 >> 0) & 0x000fffff
+        self.0 & 0x000fffff
     }
 }
 
@@ -688,14 +693,14 @@ impl Tpwmthrs {
     }
 
     pub const fn value(self) -> u32 {
-        (self.0 >> 0) & 0x000fffff
+        self.0 & 0x000fffff
     }
     pub fn with_value(self, value: u32) -> Result<Self, RegisterError> {
         if !(0..=1048575).contains(&value) {
             return Err(RegisterError::FieldRange);
         }
         let bits = value & 0x000fffff;
-        Self::from_write((self.0 & !0x000fffff) | (bits << 0))
+        Self::from_write((self.0 & !0x000fffff) | bits)
     }
 }
 
@@ -732,14 +737,14 @@ impl Tcoolthrs {
     }
 
     pub const fn value(self) -> u32 {
-        (self.0 >> 0) & 0x000fffff
+        self.0 & 0x000fffff
     }
     pub fn with_value(self, value: u32) -> Result<Self, RegisterError> {
         if !(0..=1048575).contains(&value) {
             return Err(RegisterError::FieldRange);
         }
         let bits = value & 0x000fffff;
-        Self::from_write((self.0 & !0x000fffff) | (bits << 0))
+        Self::from_write((self.0 & !0x000fffff) | bits)
     }
 }
 
@@ -779,14 +784,14 @@ impl Vactual {
     }
 
     pub fn velocity(self) -> i32 {
-        signed((self.0 >> 0) & 0x00ffffff, 24)
+        signed(self.0 & 0x00ffffff, 24)
     }
     pub fn with_velocity(self, value: i32) -> Result<Self, RegisterError> {
         if !(-8388607..=8388607).contains(&value) {
             return Err(RegisterError::FieldRange);
         }
         let bits = (value as u32) & 0x00ffffff;
-        Self::from_write((self.0 & !0x00ffffff) | (bits << 0))
+        Self::from_write((self.0 & !0x00ffffff) | bits)
     }
 }
 
@@ -823,14 +828,14 @@ impl Sgthrs {
     }
 
     pub const fn value(self) -> u32 {
-        (self.0 >> 0) & 0x000000ff
+        self.0 & 0x000000ff
     }
     pub fn with_value(self, value: u32) -> Result<Self, RegisterError> {
         if !(0..=255).contains(&value) {
             return Err(RegisterError::FieldRange);
         }
         let bits = value & 0x000000ff;
-        Self::from_write((self.0 & !0x000000ff) | (bits << 0))
+        Self::from_write((self.0 & !0x000000ff) | bits)
     }
 }
 
@@ -847,7 +852,7 @@ impl SgResult {
         write_mask: 0x00000000,
         reset: Reset::Live,
         fields: &[
-        Field { name: "value", shift: 0, width: 10, min: 0, max: 1023 },
+        Field { name: "value", shift: 0, width: 10, min: 0, max: 510 },
         ],
     };
     /// Preserve the complete observed register word, including unknown bits.
@@ -858,8 +863,13 @@ impl SgResult {
         self.0
     }
 
+    /// Physical result is even and at most 510; preserve anomalous observations.
+    pub const fn is_physical(self) -> bool {
+        self.value() & 0x201 == 0
+    }
+
     pub const fn value(self) -> u32 {
-        (self.0 >> 0) & 0x000003ff
+        self.0 & 0x000003ff
     }
 }
 
@@ -900,7 +910,7 @@ impl Coolconf {
     }
 
     pub const fn semin(self) -> u32 {
-        (self.0 >> 0) & 0x0000000f
+        self.0 & 0x0000000f
     }
     pub const fn seup(self) -> u32 {
         (self.0 >> 5) & 0x00000003
@@ -919,7 +929,7 @@ impl Coolconf {
             return Err(RegisterError::FieldRange);
         }
         let bits = value & 0x0000000f;
-        Self::from_write((self.0 & !0x0000000f) | (bits << 0))
+        Self::from_write((self.0 & !0x0000000f) | bits)
     }
     pub fn with_seup(self, value: u32) -> Result<Self, RegisterError> {
         if !(0..=3).contains(&value) {
@@ -976,7 +986,7 @@ impl Mscnt {
     }
 
     pub const fn value(self) -> u32 {
-        (self.0 >> 0) & 0x000003ff
+        self.0 & 0x000003ff
     }
 }
 
@@ -1006,7 +1016,7 @@ impl Mscuract {
     }
 
     pub fn cur_b(self) -> i32 {
-        signed((self.0 >> 0) & 0x000001ff, 9)
+        signed(self.0 & 0x000001ff, 9)
     }
     pub fn cur_a(self) -> i32 {
         signed((self.0 >> 16) & 0x000001ff, 9)
@@ -1024,7 +1034,7 @@ impl Chopconf {
         access: Access::ReadWrite,
         defined_mask: 0xff0387ff,
         write_mask: 0xff0387ff,
-        reset: Reset::Otp,
+        reset: Reset::MixedOtp,
         fields: &[
         Field { name: "toff", shift: 0, width: 4, min: 0, max: 15 },
         Field { name: "hstrt", shift: 4, width: 3, min: 0, max: 7 },
@@ -1050,7 +1060,11 @@ impl Chopconf {
         if !(0..=8).contains(&(((raw >> 24) & 0x0000000f) as i32)) {
             return Err(RegisterError::FieldRange);
         }
-        Ok(Self(raw))
+        let value = Self(raw);
+        if (value.toff() == 1 && value.tbl() < 2) || value.hend() + value.hstrt() > 18 {
+            return Err(RegisterError::FieldCombination);
+        }
+        Ok(value)
     }
 
     /// Revalidate observed or constructed values before any future write.
@@ -1062,7 +1076,7 @@ impl Chopconf {
     }
 
     pub const fn toff(self) -> u32 {
-        (self.0 >> 0) & 0x0000000f
+        self.0 & 0x0000000f
     }
     pub const fn hstrt(self) -> u32 {
         (self.0 >> 4) & 0x00000007
@@ -1096,7 +1110,7 @@ impl Chopconf {
             return Err(RegisterError::FieldRange);
         }
         let bits = value & 0x0000000f;
-        Self::from_write((self.0 & !0x0000000f) | (bits << 0))
+        Self::from_write((self.0 & !0x0000000f) | bits)
     }
     pub fn with_hstrt(self, value: u32) -> Result<Self, RegisterError> {
         if !(0..=7).contains(&value) {
@@ -1202,7 +1216,7 @@ impl DrvStatus {
     }
 
     pub const fn otpw(self) -> u32 {
-        (self.0 >> 0) & 0x00000001
+        self.0 & 0x00000001
     }
     pub const fn ot(self) -> u32 {
         (self.0 >> 1) & 0x00000001
@@ -1259,7 +1273,7 @@ impl Pwmconf {
         access: Access::ReadWrite,
         defined_mask: 0xff3fffff,
         write_mask: 0xff3fffff,
-        reset: Reset::Otp,
+        reset: Reset::MixedOtp,
         fields: &[
         Field { name: "pwm_ofs", shift: 0, width: 8, min: 0, max: 255 },
         Field { name: "pwm_grad", shift: 8, width: 8, min: 0, max: 255 },
@@ -1295,7 +1309,7 @@ impl Pwmconf {
     }
 
     pub const fn pwm_ofs(self) -> u32 {
-        (self.0 >> 0) & 0x000000ff
+        self.0 & 0x000000ff
     }
     pub const fn pwm_grad(self) -> u32 {
         (self.0 >> 8) & 0x000000ff
@@ -1323,7 +1337,7 @@ impl Pwmconf {
             return Err(RegisterError::FieldRange);
         }
         let bits = value & 0x000000ff;
-        Self::from_write((self.0 & !0x000000ff) | (bits << 0))
+        Self::from_write((self.0 & !0x000000ff) | bits)
     }
     pub fn with_pwm_grad(self, value: u32) -> Result<Self, RegisterError> {
         if !(0..=255).contains(&value) {
@@ -1402,7 +1416,7 @@ impl PwmScale {
     }
 
     pub const fn pwm_scale_sum(self) -> u32 {
-        (self.0 >> 0) & 0x000000ff
+        self.0 & 0x000000ff
     }
     pub fn pwm_scale_auto(self) -> i32 {
         signed((self.0 >> 16) & 0x000001ff, 9)
@@ -1435,7 +1449,7 @@ impl PwmAuto {
     }
 
     pub const fn pwm_ofs_auto(self) -> u32 {
-        (self.0 >> 0) & 0x000000ff
+        self.0 & 0x000000ff
     }
     pub const fn pwm_grad_auto(self) -> u32 {
         (self.0 >> 16) & 0x000000ff
@@ -1486,4 +1500,105 @@ pub const REGISTERS: &[Descriptor] = &[
 
 pub fn descriptor(address: u8) -> Option<&'static Descriptor> {
     REGISTERS.iter().find(|register| register.address == address)
+}
+
+/// Conditional OTP aliases (chapter 5.1.1). Codes are not register values.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OtpMode {
+    StealthChop {
+        pwm_grad: u32,
+        pwm_autograd: u32,
+        tpwmthrs: u32,
+        pwm_ofs: u32,
+    },
+    SpreadCycle {
+        chopconf_3_0: u32,
+        chopconf_4: u32,
+        chopconf_7_5: u32,
+        chopconf_8: u32,
+    },
+}
+
+/// Reset evidence, not a writable register or an observation.
+/// Known mask includes only bits established by the detailed tables.
+/// A conflicting overview example is retained separately, never applied.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ResetEvidence {
+    pub known_mask: u32,
+    pub value: u32,
+    pub overview_example: Option<u32>,
+}
+
+impl OtpRead {
+    /// Interpret aliases using the stored OTP mode, not the live GCONF mode.
+    pub const fn mode(self) -> OtpMode {
+        if self.en_spreadcycle() == 0 {
+            OtpMode::StealthChop {
+                pwm_grad: (self.0 >> 8) & 15,
+                pwm_autograd: (self.0 >> 12) & 1,
+                tpwmthrs: (self.0 >> 13) & 7,
+                pwm_ofs: (self.0 >> 16) & 1,
+            }
+        } else {
+            OtpMode::SpreadCycle {
+                chopconf_3_0: (self.0 >> 8) & 15,
+                chopconf_4: (self.0 >> 12) & 1,
+                chopconf_7_5: (self.0 >> 13) & 7,
+                chopconf_8: (self.0 >> 16) & 1,
+            }
+        }
+    }
+
+    /// Detailed-table reset predictions, not proof of actual hardware state.
+    /// CHOPCONF and PWMCONF overview examples conflict with detailed OTP
+    /// defaults. Both sources are represented without claiming equivalence.
+    pub fn reset_evidence(self, address: u8) -> Option<ResetEvidence> {
+        let reg = descriptor(address)?;
+        let (known_mask, value, overview_example) = match address {
+            0x00 => (reg.defined_mask, 0x101 | (self.internal_rsense() << 1)
+                | (self.en_spreadcycle() << 2), None),
+            0x01 => (1, 1, None),
+            0x05 => (reg.defined_mask, self.raw() & reg.defined_mask, None),
+            0x07 => (reg.defined_mask, self.fclktrim() | (self.ottrim() << 8), None),
+            0x10 => (reg.defined_mask, [16, 2, 8, 24][self.ihold() as usize]
+                | (31 << 8) | ([1, 2, 4, 8][self.iholddelay() as usize] << 16), None),
+            0x13 => {
+                let value = match self.mode() {
+                    OtpMode::StealthChop { tpwmthrs, .. } =>
+                        [0, 200, 300, 400, 500, 800, 1200, 4000][tpwmthrs as usize],
+                    OtpMode::SpreadCycle { .. } => 0,
+                };
+                (reg.defined_mask, value, None)
+            }
+            0x6c => {
+                let low = match self.mode() {
+                    OtpMode::StealthChop { .. } => 0x53,
+                    OtpMode::SpreadCycle { .. } => self.mode_dependent(),
+                };
+                // MRES may be pin-selected; do not assert its reset readback.
+                let known_mask = reg.defined_mask & !0x0f000000;
+                let tbl = if self.tbl() == 0 { 2 } else { 1 };
+                (known_mask, 0x10000000 | (tbl << 15) | low, Some(0x10000053))
+            }
+            0x70 => {
+                let (grad, ofs, autograd) = match self.mode() {
+                    OtpMode::StealthChop { pwm_grad, pwm_autograd, pwm_ofs, .. } => (
+                        [14, 16, 18, 21, 24, 27, 31, 35, 40, 46, 52, 59, 67, 77, 88, 100][pwm_grad as usize],
+                        if pwm_ofs == 0 { 36 } else { 0 },
+                        u32::from(pwm_autograd == 0 && pwm_ofs == 0),
+                    ),
+                    OtpMode::SpreadCycle { .. } => (0, 36, 1),
+                };
+                let pwm_reg = if self.pwm_reg() == 0 { 8 } else { 2 };
+                let pwm_freq = if self.pwm_freq() == 0 { 1 } else { 2 };
+                (reg.defined_mask, (12 << 28) | (pwm_reg << 24) | (autograd << 19)
+                    | (1 << 18) | (pwm_freq << 16) | (grad << 8) | ofs, Some(0xc10d0024))
+            }
+            _ => match reg.reset {
+                Reset::Fixed(value) => (reg.defined_mask, value, None),
+                _ => return None,
+            },
+        };
+        Some(ResetEvidence { known_mask, value, overview_example })
+    }
 }

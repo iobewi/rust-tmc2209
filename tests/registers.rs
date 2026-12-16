@@ -44,3 +44,42 @@ fn observation_preserves_bits_and_write_revalidates() {
     assert!(value.write_bits().is_err());
     assert_eq!(DrvStatus::from_observed(0xc01f0fff).cs_actual(), 31);
 }
+
+#[test]
+fn chopconf_combinations() {
+    for toff in 0..16 {
+        for tbl in 0..4 {
+            for hend in 0..16 {
+                for hstrt in 0..8 {
+                    let raw = toff | (tbl << 15) | (hend << 7) | (hstrt << 4);
+                    let valid = (toff != 1 || tbl >= 2) && hend + hstrt <= 18;
+                    assert_eq!(Chopconf::from_write(raw).is_ok(), valid);
+                    assert_eq!(Chopconf::from_observed(raw).write_bits().is_ok(), valid);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn otp_and_reset_evidence() {
+    let otp = OtpRead::from_observed(0x100);
+    assert!(matches!(otp.mode(), OtpMode::StealthChop { pwm_grad: 1, .. }));
+    assert_eq!(otp.reset_evidence(0x70).unwrap().value & 0xff00, 0x1000);
+    let otp = OtpRead::from_observed(0x800100);
+    assert!(matches!(otp.mode(), OtpMode::SpreadCycle { chopconf_3_0: 1, .. }));
+    assert_eq!(otp.reset_evidence(0x6c).unwrap().value & 15, 1);
+    assert_eq!(otp.reset_evidence(0x00).unwrap().value, 0x105);
+    assert_eq!(otp.reset_evidence(0x10).unwrap().value, 0x11f10);
+    assert_eq!(otp.reset_evidence(0x01).unwrap().known_mask, 1);
+    assert_eq!(otp.reset_evidence(0x01).unwrap().value, 1);
+}
+
+#[test]
+fn stallguard_observation_domain() {
+    for raw in 0..1024 {
+        let result = SgResult::from_observed(raw);
+        assert_eq!(result.raw(), raw);
+        assert_eq!(result.is_physical(), raw <= 510 && raw % 2 == 0);
+    }
+}
