@@ -43,3 +43,6 @@ register. Confirm production no_std, no heap, no unsafe, no floats,
 no dependencies; no activation, no ramp or safety policy. Retain all
 46 historical runtime tests and one compile-fail doctest. No candidate
 changes during independent qualification. PASS/FAIL/BLOCKED.
+
+Expected 53 runtime tests (46 historical, 4 configuration integration,
+3 bus application unit tests) plus one historical compile-fail doctest.
