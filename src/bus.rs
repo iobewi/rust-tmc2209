@@ -922,7 +922,7 @@ mod verified_tests {
     use super::*;
     use crate::{
         crc::crc8,
-        registers::{Gconf, IholdIrun, Ioin},
+        registers::{Chopconf, Gconf, IholdIrun, Ioin, Nodeconf},
         transport::Progress,
     };
     extern crate std;
@@ -940,6 +940,13 @@ mod verified_tests {
         drop_write: Option<u8>,
         mismatch: bool,
         reset_after_write: bool,
+        counter_extra: u32,
+        counter_extra_after_target: bool,
+        target_seen: bool,
+        pin_mres: Option<u32>,
+        spread: bool,
+        reset_earlier_on_node1: bool,
+        tx_fault: Option<bool>,
     }
 
     impl Default for Model {
@@ -956,6 +963,13 @@ mod verified_tests {
                 drop_write: None,
                 mismatch: false,
                 reset_after_write: false,
+                counter_extra: 0,
+                counter_extra_after_target: false,
+                target_seen: false,
+                pin_mres: None,
+                spread: false,
+                reset_earlier_on_node1: false,
+                tx_fault: None,
             }
         }
     }
@@ -973,6 +987,12 @@ mod verified_tests {
         }
 
         fn try_write(&mut self, bytes: &[u8]) -> Result<usize, Self::Error> {
+            if bytes.len() == 8 && bytes[2] == 0x90 {
+                if let Some(error) = self.tx_fault {
+                    return if error { Err(()) } else { Ok(0) };
+                }
+                self.target_seen = true;
+            }
             let node = usize::from(bytes[1]);
             let register = bytes[2] & 0x7f;
             let index = usize::from(register);
@@ -988,6 +1008,9 @@ mod verified_tests {
                     } else if !self.mismatch {
                         self.words[node][index] = value;
                     }
+                    if self.reset_earlier_on_node1 && node == 1 && register == 3 && self.status[1] & 1 == 0 {
+                        self.status[0] |= 1;
+                    }
                     if self.reset_after_write && register != 1 {
                         self.status[node] |= 1;
                     }
@@ -996,7 +1019,12 @@ mod verified_tests {
                 self.frames.push((bytes[1], register, 0));
                 let value = match register {
                     1 => self.status[node],
-                    2 => u32::from(self.counter[node]),
+                    2 => u32::from(self.counter[node]) | if !self.counter_extra_after_target || self.target_seen { self.counter_extra } else { 0 },
+                    0 => self.words[node][index] | if self.spread { 4 } else { 0 },
+                    0x6c if self.words[node][0] & 0x80 == 0 => {
+                        let word = self.words[node][index];
+                        self.pin_mres.map_or(word, |mres| (word & !0x0f000000) | (mres << 24))
+                    }
                     _ => self.words[node][index],
                 };
                 let [a, b, c, d] = value.to_be_bytes();
@@ -1180,5 +1208,81 @@ mod verified_tests {
             model.frames.iter().filter(|frame| frame.1 == 0x80).count(),
             1
         );
+    }
+
+    #[test]
+    fn regression_senddelay_and_empty_w1c() {
+        let address = Address::new(0).unwrap();
+        let mut bus = make(Model::default());
+        bus.initialize(budget()).unwrap();
+        let before = bus.shadow(address, 3).unwrap();
+        for code in 0..2 {
+            assert_eq!(bus.write(address, Nodeconf::from_write(code << 8).unwrap(), budget()), Err(BusError::UnsafeSenddelay));
+        }
+        assert_eq!(bus.clear_status(address, GstatClear::new(false, false), budget()), Err(BusError::EmptyClear));
+        assert_eq!(bus.shadow(address, 3).unwrap(), before);
+        assert_eq!(bus.state(), State::Ready);
+        let model = bus.transport.into_inner();
+        assert_eq!(model.counter[0], 3);
+        assert_eq!(model.frames.iter().filter(|frame| frame.1 == 0x83).count(), 4);
+        assert_eq!(model.frames.iter().filter(|frame| frame.1 == 0x81).count(), 2);
+    }
+
+    #[test]
+    fn regression_pin_dependent_readback() {
+        let address = Address::new(0).unwrap();
+        let mut bus = make(Model { pin_mres: Some(5), spread: true, ..Model::default() });
+        bus.initialize(budget()).unwrap();
+        bus.write(address, Gconf::from_write(0x101).unwrap(), budget()).unwrap();
+        assert_eq!(bus.shadow(address, 0).unwrap().observed.unwrap().value, 0x105);
+        let chop = Chopconf::from_write(0x10010053).unwrap();
+        bus.write(address, chop, budget()).unwrap();
+        assert_eq!(bus.shadow(address, 0x6c).unwrap().accepted.unwrap().value, 0x10010053);
+        assert_eq!(bus.shadow(address, 0x6c).unwrap().observed.unwrap().value, 0x15010053);
+        bus.write(address, Gconf::from_write(0x181).unwrap(), budget()).unwrap();
+        bus.write(address, chop, budget()).unwrap();
+        assert_eq!(bus.shadow(address, 0x6c).unwrap().observed.unwrap().value, 0x10010053);
+    }
+
+    #[test]
+    fn regression_ifcnt_reserved() {
+        let address = Address::new(0).unwrap();
+        let mut bus = make(Model { counter_extra: 0x100, ..Model::default() });
+        assert!(matches!(bus.initialize(budget()), Err(BusError::InvalidCounterWord(word)) if word & 0x100 != 0));
+        assert_eq!(bus.shadow(address, 2).unwrap().observed, None);
+
+        let mut bus = make(Model { counter_extra: 0x100, counter_extra_after_target: true, ..Model::default() });
+        bus.initialize(budget()).unwrap();
+        assert!(matches!(bus.write(address, IholdIrun::from_write(0x1f00).unwrap(), budget()), Err(BusError::UncertainWrite(WriteFailure::InvalidCounterWord(word))) if word & 0x100 != 0));
+        assert_eq!(bus.shadow(address, 2).unwrap().observed, None);
+        assert_eq!(bus.shadow(address, 0x10).unwrap().accepted, None);
+    }
+
+    #[test]
+    fn regression_target_tx_uncertainty() {
+        let address = Address::new(0).unwrap();
+        for error in [false, true] {
+            let mut bus = make(Model { tx_fault: Some(error), ..Model::default() });
+            bus.initialize(budget()).unwrap();
+            let result = bus.write(address, IholdIrun::from_write(0x1f00).unwrap(), budget());
+            if error {
+                assert_eq!(result, Err(BusError::UncertainWrite(WriteFailure::Transport(Error::Adapter(())))));
+            } else {
+                assert_eq!(result, Err(BusError::Transport(Error::PollBudget)));
+            }
+            assert_eq!(bus.state(), State::Recovering);
+            assert_eq!(bus.shadow(address, 0x10).unwrap().accepted, None);
+        }
+    }
+
+    #[test]
+    fn regression_final_reset_sweep() {
+        let address = Address::new(0).unwrap();
+        let mut bus = make(Model { reset_earlier_on_node1: true, ..Model::default() });
+        assert_eq!(bus.initialize(budget()), Err(BusError::ResetDetected(address)));
+        assert_eq!(bus.state(), State::Recovering);
+        for node in 0..2 {
+            assert_eq!(bus.shadow(Address::new(node).unwrap(), 3).unwrap().accepted, None);
+        }
     }
 }
