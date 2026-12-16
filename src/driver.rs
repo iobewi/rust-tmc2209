@@ -44,13 +44,46 @@ macro_rules! seal {
 }
 
 seal!(
-    Gconf, Gstat, Ifcnt, Nodeconf, OtpRead, Ioin, FactoryConf, IholdIrun,
-    Tpowerdown, Tstep, Tpwmthrs, Tcoolthrs, Vactual, Sgthrs, SgResult,
-    Coolconf, Mscnt, Mscuract, Chopconf, DrvStatus, Pwmconf, PwmScale, PwmAuto
+    Gconf,
+    Gstat,
+    Ifcnt,
+    Nodeconf,
+    OtpRead,
+    Ioin,
+    FactoryConf,
+    IholdIrun,
+    Tpowerdown,
+    Tstep,
+    Tpwmthrs,
+    Tcoolthrs,
+    Vactual,
+    Sgthrs,
+    SgResult,
+    Coolconf,
+    Mscnt,
+    Mscuract,
+    Chopconf,
+    DrvStatus,
+    Pwmconf,
+    PwmScale,
+    PwmAuto
 );
 readable!(
-    Gconf, Gstat, Ifcnt, OtpRead, Ioin, FactoryConf, Tstep, SgResult,
-    Mscnt, Mscuract, Chopconf, DrvStatus, Pwmconf, PwmScale, PwmAuto
+    Gconf,
+    Gstat,
+    Ifcnt,
+    OtpRead,
+    Ioin,
+    FactoryConf,
+    Tstep,
+    SgResult,
+    Mscnt,
+    Mscuract,
+    Chopconf,
+    DrvStatus,
+    Pwmconf,
+    PwmScale,
+    PwmAuto
 );
 writable!(
     Gconf => Gconf::DESCRIPTOR.write_mask,
