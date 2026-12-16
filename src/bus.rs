@@ -5,6 +5,7 @@ use crate::{
     config::{AppliedConfig, ApplyCause, ApplyError, PreparedConfig, Stage},
     datagram::{write_request, RegisterAddress},
     decoder::{DecodeError, Decoder, Event},
+    diagnostics::{Diagnostics, RawDiagnostics},
     driver::{Readable, Sample, Shadow, Writable},
     registers::{self, GstatClear, RegisterError},
     transport::{Echo, Error, Limit, Tick, Timing, Transport, Uart},
@@ -418,6 +419,76 @@ impl<U: Uart> Bus<U> {
         self.begin(address)?;
         let result = self.read_inner(address, R::ADDRESS, &mut Session::new(budget));
         self.finish(result).map(R::decode)
+    }
+
+    /// Acquire diagnostics sequentially under one cumulative budget.
+    /// No writes or automatic clears. A reset or transport error aborts
+    /// acquisition, invalidates evidence and requires normal recovery.
+    /// Successful samples share an acquisition sequence, not a timestamp.
+    pub fn diagnostics(
+        &mut self,
+        address: Address,
+        budget: Budget,
+    ) -> Result<Diagnostics, BusError<U::Error>> {
+        self.begin(address)?;
+        let result = self.diagnostics_inner(address, &mut Session::new(budget));
+        self.finish(result)
+    }
+
+    fn diagnostics_inner(
+        &mut self,
+        address: Address,
+        session: &mut Session,
+    ) -> Result<Diagnostics, BusError<U::Error>> {
+        let before = self.check_reset(address, session)?;
+        macro_rules! read_sample {
+            ($register:ident) => {{
+                let word = self.raw_read(address, registers::$register::DESCRIPTOR.address, session)?;
+                registers::$register::from_observed(word)
+            }};
+        }
+        let driver = read_sample!(DrvStatus);
+        let pins = read_sample!(Ioin);
+        let stall = read_sample!(SgResult);
+        let step = read_sample!(Tstep);
+        let position = read_sample!(Mscnt);
+        let phase_targets = read_sample!(Mscuract);
+        let pwm_scale = read_sample!(PwmScale);
+        let pwm_auto = read_sample!(PwmAuto);
+        let after = self.check_reset(address, session)?;
+        let raw = RawDiagnostics {
+            gstat_before: registers::Gstat::from_observed(before),
+            driver,
+            pins,
+            stall,
+            step,
+            position,
+            phase_targets,
+            pwm_scale,
+            pwm_auto,
+            gstat_after: registers::Gstat::from_observed(after),
+        };
+        // Publish only after the final reset check. The initial GSTAT is
+        // retained in the result; the shadow contains the latest GSTAT.
+        for (register, value) in [
+            (0x01, after),
+            (0x6f, driver.raw()),
+            (0x06, pins.raw()),
+            (0x41, stall.raw()),
+            (0x12, step.raw()),
+            (0x6a, position.raw()),
+            (0x6b, phase_targets.raw()),
+            (0x71, pwm_scale.raw()),
+            (0x72, pwm_auto.raw()),
+        ] {
+            self.record_observed(address, register, value);
+        }
+        Ok(Diagnostics {
+            address,
+            epoch: self.epoch,
+            sequence: self.sequence,
+            raw,
+        })
     }
 
     fn read_inner(
