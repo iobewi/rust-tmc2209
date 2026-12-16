@@ -24,15 +24,15 @@ STEP inhibition before connecting power. Second slave is not needed yet.
 Install the Espressif Rust toolchain using espup, source its export script,
 and install espflash. From this directory:
 
-    cargo +esp build --release
+    cargo +esp build --release --locked
     espflash save-image --chip esp32s3 target/xtensa-esp32s3-none-elf/release/tmc2209-s3-probe probe.bin
-    cargo +esp run --release
+    cargo +esp run --release --locked
 
 The nested project deliberately isolates Xtensa and HAL dependencies from
 the root crate. Record cargo +esp --version, rustc +esp --version --verbose,
 resolved Cargo.lock and dependency tree before measurements. The manifest pins esp-hal 1.1.1, esp-println 0.17.0,
-esp-bootloader-esp-idf 0.5.0 and esp-rom-sys 0.1.4. The full lockfile
-must still be generated and independently checked before freezing it.
+esp-bootloader-esp-idf 0.5.0 and esp-rom-sys 0.1.4. The resolved Cargo.lock is committed; use --locked for reproducible
+resolution. SHA-256: 0ab87840f346a1aa97252b7fbcea3c8a47ca035426968ef5add67145904041a0.
 
 ## Capture
 
