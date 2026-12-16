@@ -60,8 +60,7 @@ fn main() -> ! {
     let _enn = Output::new(p.GPIO8, Level::High, OutputConfig::default());
     let _step = Output::new(p.GPIO9, Level::Low, OutputConfig::default());
     let mut marker = Output::new(p.GPIO7, Level::Low, OutputConfig::default());
-    let mut monitor =
-        Input::new(p.GPIO6, InputConfig::default().with_pull(Pull::None)).into_flex();
+    let mut monitor = Input::new(p.GPIO6, InputConfig::default().with_pull(Pull::None)).into_flex();
     let mut uart = match Uart::new(p.UART1, Config::default().with_baudrate(BAUD)) {
         Ok(uart) => uart.with_tx(p.GPIO4).with_rx(p.GPIO5),
         Err(error) => {
@@ -176,7 +175,15 @@ fn main() -> ! {
         let edge = monitor.is_interrupt_set() || !monitor.is_listening();
         println!(
             "FRAME len={} start={} submitted={} done={:?} end={} rx={} error={:?} full={} edge={}",
-            frame.len(), start, submitted, done, ended, count, rx_error, full, edge
+            frame.len(),
+            start,
+            submitted,
+            done,
+            ended,
+            count,
+            rx_error,
+            full,
+            edge
         );
         for i in 0..count {
             println!(
