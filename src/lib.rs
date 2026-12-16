@@ -1,6 +1,11 @@
-//! Hardware-agnostic TMC2209 driver foundation.
+//! Hardware-agnostic TMC2209 protocol primitives.
 //!
-//! No device functionality is implemented at this stage.
+//! No transport or device transactions are implemented yet.
 
 #![no_std]
 #![forbid(unsafe_code)]
+
+pub mod address;
+pub mod crc;
+pub mod datagram;
+pub mod decoder;
