@@ -4,7 +4,7 @@
 
 use core::panic::PanicInfo;
 use esp_hal::{
-    gpio::{Event, Input, InputConfig, Level, Output, OutputConfig},
+    gpio::{Event, Flex, Level, Output, OutputConfig, Pull},
     time::Instant,
     uart::{Config, Uart, UartInterrupt},
 };
@@ -22,7 +22,12 @@ const IDLE_TEST_US: u64 = 10_000;
 const MAX_POLLS: u32 = 200_000;
 
 #[panic_handler]
-fn panic(_info: &PanicInfo<'_>) -> ! {
+fn panic(info: &PanicInfo<'_>) -> ! {
+    println!("PANIC: {}", info);
+    halt()
+}
+
+fn halt() -> ! {
     loop {
         core::hint::spin_loop();
     }
@@ -55,15 +60,17 @@ fn main() -> ! {
     let _enn = Output::new(p.GPIO8, Level::High, OutputConfig::default());
     let _step = Output::new(p.GPIO9, Level::Low, OutputConfig::default());
     let mut marker = Output::new(p.GPIO7, Level::Low, OutputConfig::default());
-    let mut monitor = Input::new(p.GPIO6, InputConfig::default());
-    let mut uart = Uart::new(p.UART1, Config::default().with_baudrate(BAUD))
-        .unwrap()
-        .with_tx(p.GPIO4)
-        .with_rx(p.GPIO5);
+    let mut monitor = Flex::new(p.GPIO6);
+    monitor.set_as_input(Pull::None);
+    let mut uart = match Uart::new(p.UART1, Config::default().with_baudrate(BAUD)) {
+        Ok(uart) => uart.with_tx(p.GPIO4).with_rx(p.GPIO5),
+        Err(error) => {
+            println!("UART_INIT_ERROR: {:?}", error);
+            halt();
+        }
+    };
 
     println!("probe baud={} tmc_read={} delay_us={}", BAUD, TMC_READ, INJECT_DELAY_US);
-    monitor.listen(Event::AnyEdge);
-    monitor.clear_interrupt();
 
     // Two fixed frames for loopback; a genuine TMC read only in bus mode.
     let request = read_request();
@@ -79,23 +86,43 @@ fn main() -> ! {
         let mut timestamps = [0u64; 32];
         let mut count = 0usize;
         let mut done = None;
-        let mut rx_error = false;
+        let mut rx_error = None;
         let mut full = false;
         let mut stale = [0u8; 128];
-        if uart.read_buffered(&mut stale).unwrap_or(1) != 0 || !uart.write_ready() {
-            println!("PRECONDITION_FAILED");
-            break;
+        match uart.read_buffered(&mut stale) {
+            Ok(0) if uart.write_ready() => {}
+            Ok(count) => {
+                println!("PRECONDITION_FAILED rx={}", count);
+                break;
+            }
+            Err(error) => {
+                println!("PRECONDITION_RX_ERROR: {:?}", error);
+                break;
+            }
         }
         uart.clear_interrupts(UartInterrupt::TxDone.into());
+        if uart.interrupts().contains(UartInterrupt::TxDone) {
+            println!("STALE_TX_DONE");
+            break;
+        }
+        monitor.unlisten();
         monitor.clear_interrupt();
+        monitor.listen(Event::AnyEdge);
+        if !monitor.is_listening() {
+            println!("MONITOR_ARM_FAILED");
+            break;
+        }
         let start = now();
         marker.set_high();
         let accepted = uart.write(frame);
         let submitted = now();
-        let Ok(accepted) = accepted else {
-            marker.set_low();
-            println!("TX_ERROR");
-            break;
+        let accepted = match accepted {
+            Ok(count) => count,
+            Err(error) => {
+                marker.set_low();
+                println!("TX_ERROR: {:?}", error);
+                break;
+            }
         };
         if accepted != frame.len() {
             marker.set_low();
@@ -110,7 +137,7 @@ fn main() -> ! {
             if t.saturating_sub(start) >= CAPTURE_US {
                 break;
             }
-            if t.saturating_sub(submitted) < INJECT_DELAY_US {
+            if submitted.saturating_add(INJECT_DELAY_US) > t {
                 continue;
             }
             if done.is_none() && uart.interrupts().contains(UartInterrupt::TxDone) {
@@ -127,30 +154,40 @@ fn main() -> ! {
                     timestamps[count] = now();
                     count += 1;
                 }
-                _ => {
-                    rx_error = true;
+                Ok(_) => {
+                    full = true;
+                    break;
+                }
+                Err(error) => {
+                    rx_error = Some(error);
                     break;
                 }
             }
         }
         marker.set_low();
         let ended = now();
-        let edge = monitor.is_interrupt_set();
+        let edge = monitor.is_interrupt_set() || !monitor.is_listening();
         println!(
-            "FRAME len={} start={} submitted={} done={:?} end={} rx={} error={} full={} edge={}",
+            "FRAME len={} start={} submitted={} done={:?} end={} rx={} error={:?} full={} edge={}",
             frame.len(), start, submitted, done, ended, count, rx_error, full, edge
         );
         for i in 0..count {
             println!("RX index={} byte={:02x} observed_us={}", i, bytes[i], timestamps[i]);
         }
-        if done.is_none() || rx_error || full || ended.saturating_sub(start) < CAPTURE_US {
+        if done.is_none() || rx_error.is_some() || full || ended.saturating_sub(start) < CAPTURE_US {
             println!("CAPTURE_INCOMPLETE");
             break;
         }
 
         // No UART transmission during this interval. External pulse
         // injection is optional. This tests latch retention, not proof.
+        monitor.unlisten();
         monitor.clear_interrupt();
+        monitor.listen(Event::AnyEdge);
+        if !monitor.is_listening() {
+            println!("IDLE_ARM_FAILED");
+            break;
+        }
         let idle_start = now();
         let high_start = monitor.is_high();
         marker.set_high();
@@ -159,18 +196,20 @@ fn main() -> ! {
                 break;
             }
         }
+        let high_end = monitor.is_high();
+        let edge = monitor.is_interrupt_set() || !monitor.is_listening();
+        let elapsed = now().saturating_sub(idle_start);
         marker.set_low();
         println!(
-            "IDLE elapsed_us={} high_start={} high_end={} edge={}",
-            now().saturating_sub(idle_start),
-            high_start,
-            monitor.is_high(),
-            monitor.is_interrupt_set()
+            "IDLE elapsed_us={} high_start={} high_end={} edge={} complete={}",
+            elapsed, high_start, high_end, edge, elapsed >= IDLE_TEST_US
         );
+        if elapsed < IDLE_TEST_US {
+            println!("IDLE_INCOMPLETE");
+            break;
+        }
     }
 
     println!("PROBE_FINISHED; reset to repeat");
-    loop {
-        core::hint::spin_loop();
-    }
+    halt();
 }

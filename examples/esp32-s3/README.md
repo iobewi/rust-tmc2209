@@ -25,13 +25,14 @@ Install the Espressif Rust toolchain using espup, source its export script,
 and install espflash. From this directory:
 
     cargo +esp build --release
+    espflash save-image --chip esp32s3 target/xtensa-esp32s3-none-elf/release/tmc2209-s3-probe probe.bin
     cargo +esp run --release
 
 The nested project deliberately isolates Xtensa and HAL dependencies from
 the root crate. Record cargo +esp --version, rustc +esp --version --verbose,
-resolved Cargo.lock and dependency tree before measurements. The initial
-manifest pins HAL only; support dependencies and full lockfile must be
-confirmed by first build. Do not claim reproducibility before freezing them.
+resolved Cargo.lock and dependency tree before measurements. The manifest pins esp-hal 1.1.1, esp-println 0.17.0,
+esp-bootloader-esp-idf 0.5.0 and esp-rom-sys 0.1.4. The full lockfile
+must still be generated and independently checked before freezing it.
 
 ## Capture
 
@@ -45,7 +46,10 @@ they are not hardware capture timestamps.
 Default 19200 baud, 4/8-byte loopback, read-only IOIN requests in TMC mode.
 Repeat with INJECT_DELAY_US and baud changes recorded. Observe missing,
 extra or corrupted bytes, framing/overflow, delayed polling and edge latch
-retention. For idle test inject a compatible externally driven low pulse
+retention. The monitor is rearmed before each frame and idle window.
+Activity includes a set latch or disabled listening (the default GPIO
+handler can disarm detection at the first event). An incomplete idle
+window is explicitly reported. For idle test inject a compatible externally driven low pulse
 through a safe interface (no push-pull contention), wholly within marker
 interval; also test quiet high, stuck low and boundary pulses.
 Do not infer continuous idle or echo separation from this probe alone.

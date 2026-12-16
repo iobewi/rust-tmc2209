@@ -6,8 +6,12 @@ publish = false
 
 [dependencies]
 esp-hal = { version = "=1.1.1", features = ["esp32s3", "unstable"] }
-esp-println = { version = "0.16", features = ["esp32s3"] }
-esp-bootloader-esp-idf = { version = "0.4", features = ["esp32s3"] }
+esp-println = { version = "=0.17.0", features = ["esp32s3"] }
+esp-bootloader-esp-idf = { version = "=0.5.0", features = ["esp32s3"] }
+
+# Constrain the transitive ROM dependency to the generation compatible
+# with the ESP Xtensa Rust 1.97 toolchain used for qualification.
+esp-rom-sys = "=0.1.4"
 
 [profile.release]
 opt-level = 2
