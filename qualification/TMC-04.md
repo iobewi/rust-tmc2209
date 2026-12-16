@@ -60,3 +60,26 @@ All specified checks must pass, no false success in the scripted
 scenarios, no regression. Record exact candidate, PDF hash, tools,
 commands, expected/observed results, counts and PASS/FAIL/BLOCKED.
 Do not alter candidate/tests/protocol or merge during qualification.
+
+## Differential qualification addendum — echo boundary and drainage
+
+The original acceptance criteria remain applicable. The echo API now
+uses classified events rather than raw read counts; invalid raw counts
+remain covered by read/write checks. For echo-present, the adapter must
+independently classify bytes and prove End, or report Unavailable.
+Require exact echo and End within the same deadline and poll budget.
+Test missing first/middle/last bytes, all truncation lengths, extra bytes,
+wrong bytes, Pending after the expected bytes, unavailable boundary,
+adapter errors and deadline/budget expiry before End. For the reported
+regression, expected echo B5 02 41 05, actual echo B5 02 41, followed by
+05 FF 41 00 00 00 00 D7: require EchoTruncated and zero response bytes
+consumed. Repeat with delayed upstream echo and response already queued.
+No ordinary RX calls during echo validation. Echo absent makes no calls.
+The adapter must not infer origin from equality or FIFO arrival time.
+Physical classification remains a TMC-12 prerequisite.
+
+Drain through is the absolute wire boundary plus L, computed once by
+the caller. For wire boundary 100 and L=20 require through=120, reject
+completion before 120, and wait for every relevant upstream byte.
+No additional L inside the adapter. Recheck A, E, H and all previous
+passing controls, including cargo fmt and strict CI.

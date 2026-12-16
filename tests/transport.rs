@@ -1,4 +1,4 @@
-use rust_tmc2209::transport::{Echo, Error, Limit, Progress, Tick, Timing, Transport, Uart};
+use rust_tmc2209::transport::{Echo, EchoEvent, Error, Limit, Progress, Tick, Timing, Transport, Uart};
 
 #[derive(Default)]
 struct Fake {
@@ -7,6 +7,8 @@ struct Fake {
     writes: Vec<u8>,
     reads: Vec<u8>,
     offset: usize,
+    echo: Vec<EchoEvent>,
+    echo_offset: usize,
     zero: bool,
     bad_count: bool,
     fault: bool,
@@ -56,6 +58,23 @@ impl Uart for Fake {
         bytes[0] = self.reads[self.offset];
         self.offset += 1;
         Ok(1)
+    }
+
+    fn try_echo(&mut self) -> Result<EchoEvent, Self::Error> {
+        self.time += self.step;
+        if self.fault {
+            return Err("framing");
+        }
+        if self.zero {
+            return Ok(EchoEvent::Pending);
+        }
+        let event = self
+            .echo
+            .get(self.echo_offset)
+            .copied()
+            .unwrap_or(EchoEvent::Unavailable);
+        self.echo_offset += 1;
+        Ok(event)
     }
 
     fn try_tx_complete(&mut self) -> Result<Progress<Tick>, Self::Error> {
@@ -116,7 +135,13 @@ fn timing_checked() {
 #[test]
 fn short_io_and_echo() {
     let mut transport = Transport::new(Fake {
-        reads: vec![5, 1, 2, 9, 8],
+        reads: vec![9, 8],
+        echo: vec![
+            EchoEvent::Byte(5),
+            EchoEvent::Byte(1),
+            EchoEvent::Byte(2),
+            EchoEvent::End,
+        ],
         step: 1,
         ..Fake::default()
     });
@@ -139,7 +164,10 @@ fn bounded_zero_progress() {
         ..Fake::default()
     });
     assert_eq!(transport.write_all(&[1], limit()), Err(Error::PollBudget));
-    assert_eq!(transport.read_exact(&mut [0], limit()), Err(Error::PollBudget));
+    assert_eq!(
+        transport.read_exact(&mut [0], limit()),
+        Err(Error::PollBudget)
+    );
     assert_eq!(transport.tx_complete(limit()), Err(Error::PollBudget));
     assert_eq!(transport.cancel(limit()), Err(Error::PollBudget));
     assert_eq!(transport.drain(0, limit()), Err(Error::PollBudget));
@@ -163,19 +191,26 @@ fn adapter_errors_and_counts() {
         ..Fake::default()
     });
     assert_eq!(transport.write_all(&[1], limit()), Err(Error::Adapter("io")));
-    assert_eq!(transport.read_exact(&mut [0], limit()), Err(Error::Adapter("framing")));
+    assert_eq!(
+        transport.read_exact(&mut [0], limit()),
+        Err(Error::Adapter("framing"))
+    );
     let mut transport = Transport::new(Fake {
         bad_count: true,
         ..Fake::default()
     });
     assert_eq!(transport.write_all(&[1], limit()), Err(Error::InvalidCount));
-    assert_eq!(transport.read_exact(&mut [0], limit()), Err(Error::InvalidCount));
+    assert_eq!(
+        transport.read_exact(&mut [0], limit()),
+        Err(Error::InvalidCount)
+    );
 }
 
 #[test]
 fn echo_mismatch() {
     let mut transport = Transport::new(Fake {
-        reads: vec![6, 9],
+        reads: vec![9],
+        echo: vec![EchoEvent::Byte(6)],
         ..Fake::default()
     });
     assert_eq!(
@@ -185,7 +220,7 @@ fn echo_mismatch() {
             received: 6,
         })
     );
-    assert_eq!(transport.into_inner().offset, 1);
+    assert_eq!(transport.into_inner().offset, 0);
 }
 
 #[test]
@@ -201,11 +236,65 @@ fn physical_completion_and_drain() {
     assert_eq!(transport.cancel(limit()), Ok(9));
     assert_eq!(transport.drain(15, limit()), Ok(()));
     assert_eq!(transport.idle(15, 17, limit()), Ok(()));
-    assert_eq!(transport.idle(18, 17, limit()), Err(Error::InvalidInterval));
+    assert_eq!(
+        transport.idle(18, 17, limit()),
+        Err(Error::InvalidInterval)
+    );
     let mut transport = Transport::new(Fake {
         complete: true,
         end: 1,
         ..Fake::default()
     });
-    assert_eq!(transport.tx_complete(limit()), Err(Error::InvalidTimestamp));
+    assert_eq!(
+        transport.tx_complete(limit()),
+        Err(Error::InvalidTimestamp)
+    );
+}
+
+#[test]
+fn truncated_echo_cannot_consume_reply() {
+    let reply = [5, 255, 0x41, 0, 0, 0, 0, 0xd7];
+    let mut transport = Transport::new(Fake {
+        reads: reply.to_vec(),
+        echo: vec![
+            EchoEvent::Byte(0xb5),
+            EchoEvent::Byte(2),
+            EchoEvent::Byte(0x41),
+            EchoEvent::End,
+        ],
+        ..Fake::default()
+    });
+    assert_eq!(
+        transport.verify_echo(Echo::Present, &[0xb5, 2, 0x41, 5], limit()),
+        Err(Error::EchoTruncated)
+    );
+    let fake = transport.into_inner();
+    assert_eq!(fake.offset, 0);
+    assert_eq!(fake.reads, reply);
+}
+
+#[test]
+fn echo_requires_proven_end() {
+    for (event, expected) in [
+        (EchoEvent::Unavailable, Err(Error::EchoBoundaryUnavailable)),
+        (EchoEvent::Byte(5), Err(Error::EchoExtra(5))),
+        (EchoEvent::End, Ok(())),
+    ] {
+        let mut transport = Transport::new(Fake {
+            echo: vec![EchoEvent::Byte(5), event],
+            ..Fake::default()
+        });
+        assert_eq!(
+            transport.verify_echo(Echo::Present, &[5], limit()),
+            expected
+        );
+    }
+    let mut transport = Transport::new(Fake {
+        zero: true,
+        ..Fake::default()
+    });
+    assert_eq!(
+        transport.verify_echo(Echo::Present, &[5], limit()),
+        Err(Error::PollBudget)
+    );
 }
