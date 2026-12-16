@@ -3,8 +3,8 @@ use rust_tmc2209::registers::*;
 #[test]
 fn complete_addresses() {
     let expected = [
-        0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 34, 64, 65, 66, 106, 107, 108, 111,
-        112, 113, 114,
+        0, 1, 2, 3, 4, 5, 6, 7, 16, 17, 18, 19, 20, 34, 64, 65, 66, 106, 107, 108, 111, 112, 113,
+        114,
     ];
     assert_eq!(REGISTERS.len(), expected.len());
     for address in 0..=u8::MAX {
@@ -28,7 +28,10 @@ fn permission_and_reserved_bits() {
 #[test]
 fn signed_fields() {
     for value in [-8388607, -1, 0, 1, 8388607] {
-        let register = Vactual::from_write(0).unwrap().with_velocity(value).unwrap();
+        let register = Vactual::from_write(0)
+            .unwrap()
+            .with_velocity(value)
+            .unwrap();
         assert_eq!(register.velocity(), value);
     }
     assert!(Vactual::from_write(0x800000).is_err());
@@ -64,10 +67,19 @@ fn chopconf_combinations() {
 #[test]
 fn otp_and_reset_evidence() {
     let otp = OtpRead::from_observed(0x100);
-    assert!(matches!(otp.mode(), OtpMode::StealthChop { pwm_grad: 1, .. }));
+    assert!(matches!(
+        otp.mode(),
+        OtpMode::StealthChop { pwm_grad: 1, .. }
+    ));
     assert_eq!(otp.reset_evidence(0x70).unwrap().value & 0xff00, 0x1000);
     let otp = OtpRead::from_observed(0x800100);
-    assert!(matches!(otp.mode(), OtpMode::SpreadCycle { chopconf_3_0: 1, .. }));
+    assert!(matches!(
+        otp.mode(),
+        OtpMode::SpreadCycle {
+            chopconf_3_0: 1,
+            ..
+        }
+    ));
     assert_eq!(otp.reset_evidence(0x6c).unwrap().value & 15, 1);
     assert_eq!(otp.reset_evidence(0x00).unwrap().value, 0x105);
     assert_eq!(otp.reset_evidence(0x10).unwrap().value, 0x11f10);

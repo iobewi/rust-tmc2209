@@ -67,16 +67,76 @@ impl Gconf {
         write_mask: 0x000001ff,
         reset: Reset::MixedOtp,
         fields: &[
-        Field { name: "i_scale_analog", shift: 0, width: 1, min: 0, max: 1 },
-        Field { name: "internal_rsense", shift: 1, width: 1, min: 0, max: 1 },
-        Field { name: "en_spreadcycle", shift: 2, width: 1, min: 0, max: 1 },
-        Field { name: "shaft", shift: 3, width: 1, min: 0, max: 1 },
-        Field { name: "index_otpw", shift: 4, width: 1, min: 0, max: 1 },
-        Field { name: "index_step", shift: 5, width: 1, min: 0, max: 1 },
-        Field { name: "pdn_disable", shift: 6, width: 1, min: 0, max: 1 },
-        Field { name: "mstep_reg_select", shift: 7, width: 1, min: 0, max: 1 },
-        Field { name: "multistep_filt", shift: 8, width: 1, min: 0, max: 1 },
-        Field { name: "test_mode", shift: 9, width: 1, min: 0, max: 0 },
+            Field {
+                name: "i_scale_analog",
+                shift: 0,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "internal_rsense",
+                shift: 1,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "en_spreadcycle",
+                shift: 2,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "shaft",
+                shift: 3,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "index_otpw",
+                shift: 4,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "index_step",
+                shift: 5,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "pdn_disable",
+                shift: 6,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "mstep_reg_select",
+                shift: 7,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "multistep_filt",
+                shift: 8,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "test_mode",
+                shift: 9,
+                width: 1,
+                min: 0,
+                max: 0,
+            },
         ],
     };
     /// Preserve the complete observed register word, including unknown bits.
@@ -207,9 +267,27 @@ impl Gstat {
         write_mask: 0x00000003,
         reset: Reset::ResetFlag,
         fields: &[
-        Field { name: "reset", shift: 0, width: 1, min: 0, max: 1 },
-        Field { name: "drv_err", shift: 1, width: 1, min: 0, max: 1 },
-        Field { name: "uv_cp", shift: 2, width: 1, min: 0, max: 1 },
+            Field {
+                name: "reset",
+                shift: 0,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "drv_err",
+                shift: 1,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "uv_cp",
+                shift: 2,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
         ],
     };
     /// Preserve the complete observed register word, including unknown bits.
@@ -243,9 +321,13 @@ impl Ifcnt {
         defined_mask: 0x000000ff,
         write_mask: 0x00000000,
         reset: Reset::Fixed(0),
-        fields: &[
-        Field { name: "count", shift: 0, width: 8, min: 0, max: 255 },
-        ],
+        fields: &[Field {
+            name: "count",
+            shift: 0,
+            width: 8,
+            min: 0,
+            max: 255,
+        }],
     };
     /// Preserve the complete observed register word, including unknown bits.
     pub const fn from_observed(raw: u32) -> Self {
@@ -272,9 +354,13 @@ impl Nodeconf {
         defined_mask: 0x00000f00,
         write_mask: 0x00000f00,
         reset: Reset::Fixed(0),
-        fields: &[
-        Field { name: "senddelay", shift: 8, width: 4, min: 0, max: 15 },
-        ],
+        fields: &[Field {
+            name: "senddelay",
+            shift: 8,
+            width: 4,
+            min: 0,
+            max: 15,
+        }],
     };
     /// Validate an ordinary write word; no reserved bits are silently masked.
     pub fn from_write(raw: u32) -> Result<Self, RegisterError> {
@@ -317,9 +403,27 @@ impl OtpProg {
         write_mask: 0x00000000,
         reset: Reset::Excluded,
         fields: &[
-        Field { name: "otpbit", shift: 0, width: 3, min: 0, max: 7 },
-        Field { name: "otpbyte", shift: 4, width: 2, min: 0, max: 2 },
-        Field { name: "otpmagic", shift: 8, width: 8, min: 0, max: 255 },
+            Field {
+                name: "otpbit",
+                shift: 0,
+                width: 3,
+                min: 0,
+                max: 7,
+            },
+            Field {
+                name: "otpbyte",
+                shift: 4,
+                width: 2,
+                min: 0,
+                max: 2,
+            },
+            Field {
+                name: "otpmagic",
+                shift: 8,
+                width: 8,
+                min: 0,
+                max: 255,
+            },
         ],
     };
 }
@@ -337,19 +441,97 @@ impl OtpRead {
         write_mask: 0x00000000,
         reset: Reset::Otp,
         fields: &[
-        Field { name: "otp0", shift: 0, width: 8, min: 0, max: 255 },
-        Field { name: "otp1", shift: 8, width: 8, min: 0, max: 255 },
-        Field { name: "otp2", shift: 16, width: 8, min: 0, max: 255 },
-        Field { name: "fclktrim", shift: 0, width: 5, min: 0, max: 31 },
-        Field { name: "ottrim", shift: 5, width: 1, min: 0, max: 1 },
-        Field { name: "internal_rsense", shift: 6, width: 1, min: 0, max: 1 },
-        Field { name: "tbl", shift: 7, width: 1, min: 0, max: 1 },
-        Field { name: "mode_dependent", shift: 8, width: 9, min: 0, max: 511 },
-        Field { name: "pwm_reg", shift: 17, width: 1, min: 0, max: 1 },
-        Field { name: "pwm_freq", shift: 18, width: 1, min: 0, max: 1 },
-        Field { name: "iholddelay", shift: 19, width: 2, min: 0, max: 3 },
-        Field { name: "ihold", shift: 21, width: 2, min: 0, max: 3 },
-        Field { name: "en_spreadcycle", shift: 23, width: 1, min: 0, max: 1 },
+            Field {
+                name: "otp0",
+                shift: 0,
+                width: 8,
+                min: 0,
+                max: 255,
+            },
+            Field {
+                name: "otp1",
+                shift: 8,
+                width: 8,
+                min: 0,
+                max: 255,
+            },
+            Field {
+                name: "otp2",
+                shift: 16,
+                width: 8,
+                min: 0,
+                max: 255,
+            },
+            Field {
+                name: "fclktrim",
+                shift: 0,
+                width: 5,
+                min: 0,
+                max: 31,
+            },
+            Field {
+                name: "ottrim",
+                shift: 5,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "internal_rsense",
+                shift: 6,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "tbl",
+                shift: 7,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "mode_dependent",
+                shift: 8,
+                width: 9,
+                min: 0,
+                max: 511,
+            },
+            Field {
+                name: "pwm_reg",
+                shift: 17,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "pwm_freq",
+                shift: 18,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "iholddelay",
+                shift: 19,
+                width: 2,
+                min: 0,
+                max: 3,
+            },
+            Field {
+                name: "ihold",
+                shift: 21,
+                width: 2,
+                min: 0,
+                max: 3,
+            },
+            Field {
+                name: "en_spreadcycle",
+                shift: 23,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
         ],
     };
     /// Preserve the complete observed register word, including unknown bits.
@@ -414,15 +596,69 @@ impl Ioin {
         write_mask: 0x00000000,
         reset: Reset::Live,
         fields: &[
-        Field { name: "enn", shift: 0, width: 1, min: 0, max: 1 },
-        Field { name: "ms1", shift: 2, width: 1, min: 0, max: 1 },
-        Field { name: "ms2", shift: 3, width: 1, min: 0, max: 1 },
-        Field { name: "diag", shift: 4, width: 1, min: 0, max: 1 },
-        Field { name: "pdn_uart", shift: 6, width: 1, min: 0, max: 1 },
-        Field { name: "step", shift: 7, width: 1, min: 0, max: 1 },
-        Field { name: "spread_en", shift: 8, width: 1, min: 0, max: 1 },
-        Field { name: "dir", shift: 9, width: 1, min: 0, max: 1 },
-        Field { name: "version", shift: 24, width: 8, min: 0, max: 255 },
+            Field {
+                name: "enn",
+                shift: 0,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "ms1",
+                shift: 2,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "ms2",
+                shift: 3,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "diag",
+                shift: 4,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "pdn_uart",
+                shift: 6,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "step",
+                shift: 7,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "spread_en",
+                shift: 8,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "dir",
+                shift: 9,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "version",
+                shift: 24,
+                width: 8,
+                min: 0,
+                max: 255,
+            },
         ],
     };
     /// Preserve the complete observed register word, including unknown bits.
@@ -475,8 +711,20 @@ impl FactoryConf {
         write_mask: 0x0000031f,
         reset: Reset::MixedOtp,
         fields: &[
-        Field { name: "fclktrim", shift: 0, width: 5, min: 0, max: 31 },
-        Field { name: "ottrim", shift: 8, width: 2, min: 0, max: 3 },
+            Field {
+                name: "fclktrim",
+                shift: 0,
+                width: 5,
+                min: 0,
+                max: 31,
+            },
+            Field {
+                name: "ottrim",
+                shift: 8,
+                width: 2,
+                min: 0,
+                max: 3,
+            },
         ],
     };
     /// Preserve the complete observed register word, including unknown bits.
@@ -534,9 +782,27 @@ impl IholdIrun {
         write_mask: 0x000f1f1f,
         reset: Reset::MixedOtp,
         fields: &[
-        Field { name: "ihold", shift: 0, width: 5, min: 0, max: 31 },
-        Field { name: "irun", shift: 8, width: 5, min: 0, max: 31 },
-        Field { name: "iholddelay", shift: 16, width: 4, min: 0, max: 15 },
+            Field {
+                name: "ihold",
+                shift: 0,
+                width: 5,
+                min: 0,
+                max: 31,
+            },
+            Field {
+                name: "irun",
+                shift: 8,
+                width: 5,
+                min: 0,
+                max: 31,
+            },
+            Field {
+                name: "iholddelay",
+                shift: 16,
+                width: 4,
+                min: 0,
+                max: 15,
+            },
         ],
     };
     /// Validate an ordinary write word; no reserved bits are silently masked.
@@ -599,9 +865,13 @@ impl Tpowerdown {
         defined_mask: 0x000000ff,
         write_mask: 0x000000ff,
         reset: Reset::Fixed(20),
-        fields: &[
-        Field { name: "value", shift: 0, width: 8, min: 0, max: 255 },
-        ],
+        fields: &[Field {
+            name: "value",
+            shift: 0,
+            width: 8,
+            min: 0,
+            max: 255,
+        }],
     };
     /// Validate an ordinary write word; no reserved bits are silently masked.
     pub fn from_write(raw: u32) -> Result<Self, RegisterError> {
@@ -643,9 +913,13 @@ impl Tstep {
         defined_mask: 0x000fffff,
         write_mask: 0x00000000,
         reset: Reset::Live,
-        fields: &[
-        Field { name: "value", shift: 0, width: 20, min: 0, max: 1048575 },
-        ],
+        fields: &[Field {
+            name: "value",
+            shift: 0,
+            width: 20,
+            min: 0,
+            max: 1048575,
+        }],
     };
     /// Preserve the complete observed register word, including unknown bits.
     pub const fn from_observed(raw: u32) -> Self {
@@ -672,9 +946,13 @@ impl Tpwmthrs {
         defined_mask: 0x000fffff,
         write_mask: 0x000fffff,
         reset: Reset::Otp,
-        fields: &[
-        Field { name: "value", shift: 0, width: 20, min: 0, max: 1048575 },
-        ],
+        fields: &[Field {
+            name: "value",
+            shift: 0,
+            width: 20,
+            min: 0,
+            max: 1048575,
+        }],
     };
     /// Validate an ordinary write word; no reserved bits are silently masked.
     pub fn from_write(raw: u32) -> Result<Self, RegisterError> {
@@ -716,9 +994,13 @@ impl Tcoolthrs {
         defined_mask: 0x000fffff,
         write_mask: 0x000fffff,
         reset: Reset::Fixed(0),
-        fields: &[
-        Field { name: "value", shift: 0, width: 20, min: 0, max: 1048575 },
-        ],
+        fields: &[Field {
+            name: "value",
+            shift: 0,
+            width: 20,
+            min: 0,
+            max: 1048575,
+        }],
     };
     /// Validate an ordinary write word; no reserved bits are silently masked.
     pub fn from_write(raw: u32) -> Result<Self, RegisterError> {
@@ -760,9 +1042,13 @@ impl Vactual {
         defined_mask: 0x00ffffff,
         write_mask: 0x00ffffff,
         reset: Reset::Fixed(0),
-        fields: &[
-        Field { name: "velocity", shift: 0, width: 24, min: -8388607, max: 8388607 },
-        ],
+        fields: &[Field {
+            name: "velocity",
+            shift: 0,
+            width: 24,
+            min: -8388607,
+            max: 8388607,
+        }],
     };
     /// Validate an ordinary write word; no reserved bits are silently masked.
     pub fn from_write(raw: u32) -> Result<Self, RegisterError> {
@@ -807,9 +1093,13 @@ impl Sgthrs {
         defined_mask: 0x000000ff,
         write_mask: 0x000000ff,
         reset: Reset::Fixed(0),
-        fields: &[
-        Field { name: "value", shift: 0, width: 8, min: 0, max: 255 },
-        ],
+        fields: &[Field {
+            name: "value",
+            shift: 0,
+            width: 8,
+            min: 0,
+            max: 255,
+        }],
     };
     /// Validate an ordinary write word; no reserved bits are silently masked.
     pub fn from_write(raw: u32) -> Result<Self, RegisterError> {
@@ -851,9 +1141,13 @@ impl SgResult {
         defined_mask: 0x000003ff,
         write_mask: 0x00000000,
         reset: Reset::Live,
-        fields: &[
-        Field { name: "value", shift: 0, width: 10, min: 0, max: 510 },
-        ],
+        fields: &[Field {
+            name: "value",
+            shift: 0,
+            width: 10,
+            min: 0,
+            max: 510,
+        }],
     };
     /// Preserve the complete observed register word, including unknown bits.
     pub const fn from_observed(raw: u32) -> Self {
@@ -886,11 +1180,41 @@ impl Coolconf {
         write_mask: 0x0000ef6f,
         reset: Reset::Fixed(0),
         fields: &[
-        Field { name: "semin", shift: 0, width: 4, min: 0, max: 15 },
-        Field { name: "seup", shift: 5, width: 2, min: 0, max: 3 },
-        Field { name: "semax", shift: 8, width: 4, min: 0, max: 15 },
-        Field { name: "sedn", shift: 13, width: 2, min: 0, max: 3 },
-        Field { name: "seimin", shift: 15, width: 1, min: 0, max: 1 },
+            Field {
+                name: "semin",
+                shift: 0,
+                width: 4,
+                min: 0,
+                max: 15,
+            },
+            Field {
+                name: "seup",
+                shift: 5,
+                width: 2,
+                min: 0,
+                max: 3,
+            },
+            Field {
+                name: "semax",
+                shift: 8,
+                width: 4,
+                min: 0,
+                max: 15,
+            },
+            Field {
+                name: "sedn",
+                shift: 13,
+                width: 2,
+                min: 0,
+                max: 3,
+            },
+            Field {
+                name: "seimin",
+                shift: 15,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
         ],
     };
     /// Validate an ordinary write word; no reserved bits are silently masked.
@@ -973,9 +1297,13 @@ impl Mscnt {
         defined_mask: 0x000003ff,
         write_mask: 0x00000000,
         reset: Reset::Live,
-        fields: &[
-        Field { name: "value", shift: 0, width: 10, min: 0, max: 1023 },
-        ],
+        fields: &[Field {
+            name: "value",
+            shift: 0,
+            width: 10,
+            min: 0,
+            max: 1023,
+        }],
     };
     /// Preserve the complete observed register word, including unknown bits.
     pub const fn from_observed(raw: u32) -> Self {
@@ -1003,8 +1331,20 @@ impl Mscuract {
         write_mask: 0x00000000,
         reset: Reset::Live,
         fields: &[
-        Field { name: "cur_b", shift: 0, width: 9, min: -255, max: 255 },
-        Field { name: "cur_a", shift: 16, width: 9, min: -255, max: 255 },
+            Field {
+                name: "cur_b",
+                shift: 0,
+                width: 9,
+                min: -255,
+                max: 255,
+            },
+            Field {
+                name: "cur_a",
+                shift: 16,
+                width: 9,
+                min: -255,
+                max: 255,
+            },
         ],
     };
     /// Preserve the complete observed register word, including unknown bits.
@@ -1036,16 +1376,76 @@ impl Chopconf {
         write_mask: 0xff0387ff,
         reset: Reset::MixedOtp,
         fields: &[
-        Field { name: "toff", shift: 0, width: 4, min: 0, max: 15 },
-        Field { name: "hstrt", shift: 4, width: 3, min: 0, max: 7 },
-        Field { name: "hend", shift: 7, width: 4, min: 0, max: 15 },
-        Field { name: "tbl", shift: 15, width: 2, min: 0, max: 3 },
-        Field { name: "vsense", shift: 17, width: 1, min: 0, max: 1 },
-        Field { name: "mres", shift: 24, width: 4, min: 0, max: 8 },
-        Field { name: "intpol", shift: 28, width: 1, min: 0, max: 1 },
-        Field { name: "dedge", shift: 29, width: 1, min: 0, max: 1 },
-        Field { name: "diss2g", shift: 30, width: 1, min: 0, max: 1 },
-        Field { name: "diss2vs", shift: 31, width: 1, min: 0, max: 1 },
+            Field {
+                name: "toff",
+                shift: 0,
+                width: 4,
+                min: 0,
+                max: 15,
+            },
+            Field {
+                name: "hstrt",
+                shift: 4,
+                width: 3,
+                min: 0,
+                max: 7,
+            },
+            Field {
+                name: "hend",
+                shift: 7,
+                width: 4,
+                min: 0,
+                max: 15,
+            },
+            Field {
+                name: "tbl",
+                shift: 15,
+                width: 2,
+                min: 0,
+                max: 3,
+            },
+            Field {
+                name: "vsense",
+                shift: 17,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "mres",
+                shift: 24,
+                width: 4,
+                min: 0,
+                max: 8,
+            },
+            Field {
+                name: "intpol",
+                shift: 28,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "dedge",
+                shift: 29,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "diss2g",
+                shift: 30,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "diss2vs",
+                shift: 31,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
         ],
     };
     /// Preserve the complete observed register word, including unknown bits.
@@ -1190,21 +1590,111 @@ impl DrvStatus {
         write_mask: 0x00000000,
         reset: Reset::Live,
         fields: &[
-        Field { name: "otpw", shift: 0, width: 1, min: 0, max: 1 },
-        Field { name: "ot", shift: 1, width: 1, min: 0, max: 1 },
-        Field { name: "s2ga", shift: 2, width: 1, min: 0, max: 1 },
-        Field { name: "s2gb", shift: 3, width: 1, min: 0, max: 1 },
-        Field { name: "s2vsa", shift: 4, width: 1, min: 0, max: 1 },
-        Field { name: "s2vsb", shift: 5, width: 1, min: 0, max: 1 },
-        Field { name: "ola", shift: 6, width: 1, min: 0, max: 1 },
-        Field { name: "olb", shift: 7, width: 1, min: 0, max: 1 },
-        Field { name: "t120", shift: 8, width: 1, min: 0, max: 1 },
-        Field { name: "t143", shift: 9, width: 1, min: 0, max: 1 },
-        Field { name: "t150", shift: 10, width: 1, min: 0, max: 1 },
-        Field { name: "t157", shift: 11, width: 1, min: 0, max: 1 },
-        Field { name: "cs_actual", shift: 16, width: 5, min: 0, max: 31 },
-        Field { name: "stealth", shift: 30, width: 1, min: 0, max: 1 },
-        Field { name: "stst", shift: 31, width: 1, min: 0, max: 1 },
+            Field {
+                name: "otpw",
+                shift: 0,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "ot",
+                shift: 1,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "s2ga",
+                shift: 2,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "s2gb",
+                shift: 3,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "s2vsa",
+                shift: 4,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "s2vsb",
+                shift: 5,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "ola",
+                shift: 6,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "olb",
+                shift: 7,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "t120",
+                shift: 8,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "t143",
+                shift: 9,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "t150",
+                shift: 10,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "t157",
+                shift: 11,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "cs_actual",
+                shift: 16,
+                width: 5,
+                min: 0,
+                max: 31,
+            },
+            Field {
+                name: "stealth",
+                shift: 30,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "stst",
+                shift: 31,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
         ],
     };
     /// Preserve the complete observed register word, including unknown bits.
@@ -1275,14 +1765,62 @@ impl Pwmconf {
         write_mask: 0xff3fffff,
         reset: Reset::MixedOtp,
         fields: &[
-        Field { name: "pwm_ofs", shift: 0, width: 8, min: 0, max: 255 },
-        Field { name: "pwm_grad", shift: 8, width: 8, min: 0, max: 255 },
-        Field { name: "pwm_freq", shift: 16, width: 2, min: 0, max: 3 },
-        Field { name: "pwm_autoscale", shift: 18, width: 1, min: 0, max: 1 },
-        Field { name: "pwm_autograd", shift: 19, width: 1, min: 0, max: 1 },
-        Field { name: "freewheel", shift: 20, width: 2, min: 0, max: 3 },
-        Field { name: "pwm_reg", shift: 24, width: 4, min: 1, max: 15 },
-        Field { name: "pwm_lim", shift: 28, width: 4, min: 0, max: 15 },
+            Field {
+                name: "pwm_ofs",
+                shift: 0,
+                width: 8,
+                min: 0,
+                max: 255,
+            },
+            Field {
+                name: "pwm_grad",
+                shift: 8,
+                width: 8,
+                min: 0,
+                max: 255,
+            },
+            Field {
+                name: "pwm_freq",
+                shift: 16,
+                width: 2,
+                min: 0,
+                max: 3,
+            },
+            Field {
+                name: "pwm_autoscale",
+                shift: 18,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "pwm_autograd",
+                shift: 19,
+                width: 1,
+                min: 0,
+                max: 1,
+            },
+            Field {
+                name: "freewheel",
+                shift: 20,
+                width: 2,
+                min: 0,
+                max: 3,
+            },
+            Field {
+                name: "pwm_reg",
+                shift: 24,
+                width: 4,
+                min: 1,
+                max: 15,
+            },
+            Field {
+                name: "pwm_lim",
+                shift: 28,
+                width: 4,
+                min: 0,
+                max: 15,
+            },
         ],
     };
     /// Preserve the complete observed register word, including unknown bits.
@@ -1403,8 +1941,20 @@ impl PwmScale {
         write_mask: 0x00000000,
         reset: Reset::Live,
         fields: &[
-        Field { name: "pwm_scale_sum", shift: 0, width: 8, min: 0, max: 255 },
-        Field { name: "pwm_scale_auto", shift: 16, width: 9, min: -255, max: 255 },
+            Field {
+                name: "pwm_scale_sum",
+                shift: 0,
+                width: 8,
+                min: 0,
+                max: 255,
+            },
+            Field {
+                name: "pwm_scale_auto",
+                shift: 16,
+                width: 9,
+                min: -255,
+                max: 255,
+            },
         ],
     };
     /// Preserve the complete observed register word, including unknown bits.
@@ -1436,8 +1986,20 @@ impl PwmAuto {
         write_mask: 0x00000000,
         reset: Reset::Live,
         fields: &[
-        Field { name: "pwm_ofs_auto", shift: 0, width: 8, min: 0, max: 255 },
-        Field { name: "pwm_grad_auto", shift: 16, width: 8, min: 0, max: 255 },
+            Field {
+                name: "pwm_ofs_auto",
+                shift: 0,
+                width: 8,
+                min: 0,
+                max: 255,
+            },
+            Field {
+                name: "pwm_grad_auto",
+                shift: 16,
+                width: 8,
+                min: 0,
+                max: 255,
+            },
         ],
     };
     /// Preserve the complete observed register word, including unknown bits.
@@ -1499,7 +2061,9 @@ pub const REGISTERS: &[Descriptor] = &[
 ];
 
 pub fn descriptor(address: u8) -> Option<&'static Descriptor> {
-    REGISTERS.iter().find(|register| register.address == address)
+    REGISTERS
+        .iter()
+        .find(|register| register.address == address)
 }
 
 /// Conditional OTP aliases (chapter 5.1.1). Codes are not register values.
@@ -1555,17 +2119,30 @@ impl OtpRead {
     pub fn reset_evidence(self, address: u8) -> Option<ResetEvidence> {
         let reg = descriptor(address)?;
         let (known_mask, value, overview_example) = match address {
-            0x00 => (reg.defined_mask, 0x101 | (self.internal_rsense() << 1)
-                | (self.en_spreadcycle() << 2), None),
+            0x00 => (
+                reg.defined_mask,
+                0x101 | (self.internal_rsense() << 1) | (self.en_spreadcycle() << 2),
+                None,
+            ),
             0x01 => (1, 1, None),
             0x05 => (reg.defined_mask, self.raw() & reg.defined_mask, None),
-            0x07 => (reg.defined_mask, self.fclktrim() | (self.ottrim() << 8), None),
-            0x10 => (reg.defined_mask, [16, 2, 8, 24][self.ihold() as usize]
-                | (31 << 8) | ([1, 2, 4, 8][self.iholddelay() as usize] << 16), None),
+            0x07 => (
+                reg.defined_mask,
+                self.fclktrim() | (self.ottrim() << 8),
+                None,
+            ),
+            0x10 => (
+                reg.defined_mask,
+                [16, 2, 8, 24][self.ihold() as usize]
+                    | (31 << 8)
+                    | ([1, 2, 4, 8][self.iholddelay() as usize] << 16),
+                None,
+            ),
             0x13 => {
                 let value = match self.mode() {
-                    OtpMode::StealthChop { tpwmthrs, .. } =>
-                        [0, 200, 300, 400, 500, 800, 1200, 4000][tpwmthrs as usize],
+                    OtpMode::StealthChop { tpwmthrs, .. } => {
+                        [0, 200, 300, 400, 500, 800, 1200, 4000][tpwmthrs as usize]
+                    }
                     OtpMode::SpreadCycle { .. } => 0,
                 };
                 (reg.defined_mask, value, None)
@@ -1582,8 +2159,15 @@ impl OtpRead {
             }
             0x70 => {
                 let (grad, ofs, autograd) = match self.mode() {
-                    OtpMode::StealthChop { pwm_grad, pwm_autograd, pwm_ofs, .. } => (
-                        [14, 16, 18, 21, 24, 27, 31, 35, 40, 46, 52, 59, 67, 77, 88, 100][pwm_grad as usize],
+                    OtpMode::StealthChop {
+                        pwm_grad,
+                        pwm_autograd,
+                        pwm_ofs,
+                        ..
+                    } => (
+                        [
+                            14, 16, 18, 21, 24, 27, 31, 35, 40, 46, 52, 59, 67, 77, 88, 100,
+                        ][pwm_grad as usize],
                         if pwm_ofs == 0 { 36 } else { 0 },
                         u32::from(pwm_autograd == 0 && pwm_ofs == 0),
                     ),
@@ -1591,14 +2175,27 @@ impl OtpRead {
                 };
                 let pwm_reg = if self.pwm_reg() == 0 { 8 } else { 2 };
                 let pwm_freq = if self.pwm_freq() == 0 { 1 } else { 2 };
-                (reg.defined_mask, (12 << 28) | (pwm_reg << 24) | (autograd << 19)
-                    | (1 << 18) | (pwm_freq << 16) | (grad << 8) | ofs, Some(0xc10d0024))
+                (
+                    reg.defined_mask,
+                    (12 << 28)
+                        | (pwm_reg << 24)
+                        | (autograd << 19)
+                        | (1 << 18)
+                        | (pwm_freq << 16)
+                        | (grad << 8)
+                        | ofs,
+                    Some(0xc10d0024),
+                )
             }
             _ => match reg.reset {
                 Reset::Fixed(value) => (reg.defined_mask, value, None),
                 _ => return None,
             },
         };
-        Some(ResetEvidence { known_mask, value, overview_example })
+        Some(ResetEvidence {
+            known_mask,
+            value,
+            overview_example,
+        })
     }
 }
