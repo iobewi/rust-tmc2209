@@ -43,5 +43,8 @@ impl Capture {
 
 /// A snapshot ending on the cutoff is already ambiguous.
 pub(super) fn snapshot_valid(before: u64, after: u64, cutoff: u64, snapshot: u64) -> bool {
-    after < cutoff && after.checked_sub(before).is_some_and(|elapsed| elapsed <= snapshot)
+    after < cutoff
+        && after
+            .checked_sub(before)
+            .is_some_and(|elapsed| elapsed <= snapshot)
 }

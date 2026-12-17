@@ -46,10 +46,7 @@ fn refuses_a_missed_window_even_after_prior_capture() {
         Some(Plan::Missed)
     );
     for state in [Capture::Complete, Capture::Unavailable] {
-        assert_eq!(
-            state.plan(100, None, 40, 300, 50, true),
-            Some(Plan::Wait)
-        );
+        assert_eq!(state.plan(100, None, 40, 300, 50, true), Some(Plan::Wait));
     }
 }
 
