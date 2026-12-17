@@ -22,10 +22,9 @@ fn pulse_plan_is_symmetric_bounded_and_balanced() {
             assert!(period <= period_us(i - 1));
         }
     }
-    for (pair, axis) in LEGS
-        .chunks_exact(2)
-        .zip([Axis::Left, Axis::Right, Axis::Both])
-    {
+    let (pairs, remainder) = LEGS.as_chunks::<2>();
+    assert!(remainder.is_empty());
+    for (pair, axis) in pairs.iter().zip([Axis::Left, Axis::Right, Axis::Both]) {
         assert_eq!(pair[0].axis, axis);
         assert_eq!(pair[1].axis, axis);
         assert!(!pair[0].high_dir);
