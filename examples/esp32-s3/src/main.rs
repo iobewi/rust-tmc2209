@@ -12,9 +12,9 @@ use esp_println::println;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
-// Loopback ONLY for the first run. For TMC read-only probing use
-// the generated IOIN request below.
-const TMC_READ: bool = false;
+// Read-only IOIN probing on the installed bus by default.
+// Loopback requires both TMC2209 modules to be physically disconnected.
+const TMC_READ: bool = true;
 const BAUD: u32 = 19_200;
 const INJECT_DELAY_US: u64 = 0;
 const CAPTURE_US: u64 = 30_000;
@@ -37,8 +37,8 @@ fn now() -> u64 {
     Instant::now().duration_since_epoch().as_micros()
 }
 
-fn read_request() -> [u8; 4] {
-    let mut frame = [5u8, 0, 6, 0];
+fn read_request(address: u8) -> [u8; 4] {
+    let mut frame = [5u8, address, 6, 0];
     let mut crc = 0u8;
     for byte in &frame[..3] {
         for bit in 0..8 {
@@ -56,13 +56,20 @@ fn read_request() -> [u8; 4] {
 #[esp_hal::main]
 fn main() -> ! {
     let p = esp_hal::init(esp_hal::Config::default());
-    // ENN high and STEP low: never enable a motor in this probe.
-    let _enn = Output::new(p.GPIO8, Level::High, OutputConfig::default());
-    let _step = Output::new(p.GPIO9, Level::Low, OutputConfig::default());
-    let mut marker = Output::new(p.GPIO7, Level::Low, OutputConfig::default());
-    let mut monitor = Input::new(p.GPIO6, InputConfig::default().with_pull(Pull::None)).into_flex();
+    // VL53X-1 (left) and VL53X-3 (right): both motors remain disabled.
+    // External inhibition is required even during reset or boot.
+    let _enn_left = Output::new(p.GPIO7, Level::High, OutputConfig::default());
+    let _enn_right = Output::new(p.GPIO13, Level::High, OutputConfig::default());
+    let _step_left = Output::new(p.GPIO16, Level::Low, OutputConfig::default());
+    let _step_right = Output::new(p.GPIO21, Level::Low, OutputConfig::default());
+    let _dir_left = Output::new(p.GPIO15, Level::Low, OutputConfig::default());
+    let _dir_right = Output::new(p.GPIO14, Level::Low, OutputConfig::default());
+    // VL53X-2: GPIO17 is connected to GPIO8, GPIO18 is an optional marker.
+    let mut marker = Output::new(p.GPIO18, Level::Low, OutputConfig::default());
+    let monitor_config = InputConfig::default().with_pull(Pull::None);
+    let mut monitor = Input::new(p.GPIO17, monitor_config).into_flex();
     let mut uart = match Uart::new(p.UART1, Config::default().with_baudrate(BAUD)) {
-        Ok(uart) => uart.with_tx(p.GPIO4).with_rx(p.GPIO5),
+        Ok(uart) => uart.with_tx(p.GPIO9).with_rx(p.GPIO8),
         Err(error) => {
             println!("UART_INIT_ERROR: {:?}", error);
             halt();
@@ -74,16 +81,18 @@ fn main() -> ! {
         BAUD, TMC_READ, INJECT_DELAY_US
     );
 
-    // Two fixed frames for loopback; a genuine TMC read only in bus mode.
-    let request = read_request();
+    // Two fixed frames for detached loopback, or one IOIN read per slave.
+    let left_request = read_request(0);
+    let right_request = read_request(1);
     let pattern = [0x55, 0xaa, 0x00, 0xff, 0x81, 0x7e, 0x35, 0xca];
     let frames: [&[u8]; 2] = if TMC_READ {
-        [&request, &request]
+        [&left_request, &right_request]
     } else {
         [&pattern[..4], &pattern]
     };
 
-    for frame in frames {
+    for (index, frame) in frames.into_iter().enumerate() {
+        println!("REQUEST index={} bytes={:02x?}", index, frame);
         let mut bytes = [0u8; 32];
         let mut timestamps = [0u64; 32];
         let mut count = 0usize;
