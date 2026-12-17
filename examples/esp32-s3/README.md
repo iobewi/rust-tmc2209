@@ -1,0 +1,163 @@
+# ESP32-S3 UART/GPIO probe (TMC-12A)
+
+Experimental measurement firmware, not the production adapter. No core
+dependency or source change. No physical PASS is implied by compilation.
+
+## Setup — installed ESP32-S3 board
+
+VL53X-0 through VL53X-3 are board connector names, not sensor IDs.
+The two BTT TMC2209 V1.3 modules share one UART bus. Both the original
+probe and the integration candidate use UART1. UART0 is the console.
+
+| Signal | GPIO | Connection |
+| --- | --- | --- |
+| TXD | 9 | Through existing 1 kohm resistor to GPIO8 |
+| RXD / PDN_UART | 8 | Both TMC2209 UART pins |
+| Activity monitor | 17 | VL53X-2, jumper directly to GPIO8 |
+| Optional analyzer marker | 18 | VL53X-2, leave unconnected without analyzer |
+| LEFT ENN / DIR / STEP | 7 / 15 / 16 | VL53X-1, address 0 |
+| RIGHT ENN / DIR / STEP | 13 / 14 / 21 | VL53X-3, address 1 |
+| MinIMU SDA / SCL | 1 / 2 | VL53X-0, untouched |
+
+Confirm wiring, common ground, compatible 3.3 V VIO, module addresses
+and appropriate supply before starting. Check independent external ENN
+inhibition and STEP inhibition for BOTH drivers, including during reset
+and boot. Firmware sets ENN high and STEP/DIR low on both drivers before
+initializing UART. Never attach a motor for this probe.
+
+Default TMC_READ=true sends exactly one read-only IOIN request per slave
+(address 0 then address 1), assuming neither capture aborts. No register
+write or motion command is generated in this mode. Expected request bytes:
+
+- LEFT: 05 00 06 6f
+- RIGHT: 05 01 06 d9
+
+Optional loopback: physically disconnect BOTH TMC2209 modules from the UART
+bus first, then set TMC_READ=false in a disposable build and use the existing
+GPIO9-to-GPIO8 1 kohm connection and GPIO17 monitor jumper. Never send
+loopback patterns to connected TMC2209 modules. Restore the read-only
+candidate before reconnecting them.
+
+## Build and run
+
+Install the Espressif Rust toolchain using espup, source its export script,
+and install espflash. From this directory:
+
+    cargo +esp build --release --locked
+    espflash save-image --chip esp32s3 target/xtensa-esp32s3-none-elf/release/tmc2209-s3-probe probe.bin
+    cargo +esp run --release --locked
+
+The nested project deliberately isolates Xtensa and HAL dependencies from
+the root crate. Record cargo +esp --version, rustc +esp --version --verbose,
+resolved Cargo.lock and dependency tree before measurements. The manifest pins esp-hal 1.1.1, esp-println 0.17.0,
+esp-bootloader-esp-idf 0.5.0 and esp-rom-sys 0.1.4. The resolved Cargo.lock is committed; use --locked for reproducible
+resolution. The historical standalone probe lock SHA-256 was
+0ab87840f346a1aa97252b7fbcea3c8a47ca035426968ef5add67145904041a0;
+it is not the current integration lock.
+
+## Capture
+
+Record the serial console. If an analyzer is available, also record traces
+of TXD, PDN_UART and GPIO18. An analyzer is not required for the preliminary
+software-observation campaign, but wire-level guarantees remain unqualified
+without suitable independent measurements.
+Marker high begins immediately before submission; falling marks observed
+TxDone (or capture termination on failure). Later marker pulse brackets
+GPIO idle observation. UART logging occurs after each timed capture, not
+during it. Compare software observation timestamps with actual wire events;
+they are not hardware capture timestamps.
+
+Default 19200 baud, read-only IOIN requests to addresses 0 and 1.
+A nominal capture should contain the four transmitted bytes followed by a
+valid eight-byte IOIN reply (05 ff 06, four data bytes, CRC). Independently
+validate CRC and the IOIN VERSION field for each capture. Record the raw
+bytes, not only the number of bytes. The firmware does not classify echo.
+Detached loopback uses 4/8-byte frames.
+Repeat with INJECT_DELAY_US and baud changes recorded. Observe missing,
+extra or corrupted bytes, framing/overflow, delayed polling and edge latch
+retention. The monitor is rearmed before each frame and idle window.
+Activity includes a set latch or disabled listening (the default GPIO
+handler can disarm detection at the first event). An incomplete idle
+window is explicitly reported. For the instrumented idle test only, inject a compatible externally driven
+low pulse through a verified safe interface (no push-pull contention), wholly
+within the marker interval; also test quiet high, stuck low and boundary
+pulses. Without that equipment, skip pulse injection and report BLOCKED for
+those tests; do not short or manually drive the live bus.
+Do not infer continuous idle or echo separation from this probe alone.
+Capture duration/poll exhaustion and missing TxDone are not success.
+Reset to repeat. No automatic retry or motor activation.
+
+## Remaining work
+
+The previous mapping was independently build-qualified. This new mapping
+requires differential build and flash qualification. This is a measurement tool,
+not a Uart implementation. Cancellation, bounded delivery, independent
+echo boundary, and continuous-idle guarantees remain TMC-12A obligations.
+
+## TMC-12B integration candidate
+
+The original probe source and default binary are retained. The nested
+manifest enables the optional ESP32-S3 adapter in the root crate. To build
+the new integration executable from this directory:
+
+    cargo +esp build --release --locked --bin integration
+    espflash save-image --chip esp32s3 target/xtensa-esp32s3-none-elf/release/integration integration.bin
+
+Deliver exclusively via IDLab after verifying the target, image, partition,
+and external inhibition. Never run the integration with motors attached.
+Unlike the read-only probe, initialization through Bus writes NODECONF and
+conditionally acknowledges GSTAT reset; it confirms NODECONF via IFCNT.
+The firmware performs typed IOIN/IFCNT reads and diagnostics on both nodes
+then halts, leaving ENN high and STEP low. It sends no motion commands.
+
+Bounds in the integration binary are experimental hypotheses only. A
+failure must be reported, not bypassed by removing echo verification or
+relaxing bounds until the run passes. No physical PASS is implied by build
+or communication success. See docs/esp-integration.md.
+
+The probe lock was amended for the local root dependency without changing
+existing registry package versions. The old SHA in the earlier probe
+qualification applies to the previous standalone lock, not this candidate.
+Validate the new lock using Cargo --locked before flashing.
+
+## Integration console
+
+The integration binary installs `iobewi-log` once and formats complete
+records using `iobewi-console` from rust-mcu-libs revision
+`e294a5d89960fce71e1dcf91d6cadf755928e9fe`. The existing esp-println 0.17.0
+sends each formatted record to UART0 with its critical-section feature.
+The manifest selects UART0 explicitly instead of auto-selecting USB JTAG;
+this affects the original probe's console too, but not its UART1 traffic.
+The primary console setting is uart0 (the common console default).
+The current iobewi-esp-console connector's esp-println 0.18 / optional
+esp-hal 1.2 ring is intentionally not introduced in this candidate.
+No network streaming, configuration service, or new root dependencies.
+
+The nominal integration produces 19 short records: startup, bus state,
+eight per node (IOIN, IFCNT, acquisition identity and five pairs of raw
+register words), and INTEGRATION_FINISHED. All ten diagnostic words are
+retained per node. Logs are emitted only between complete bus operations;
+there is no logging inside the adapter or polling windows. Panic output
+uses the same line buffer directly, even before logger initialization.
+A complete capture must contain every expected record in order, not only
+the final marker; the logger alone did not resolve the UART0 corruption.
+
+## UART0 console initialization order
+
+On ESP32-S3, the UARTs share FIFO memory. In esp-hal 1.1.1 the first
+UART memory clock request resets this memory. Initializing a bus UART
+after emitting a console record can corrupt UART0 output. Switching the
+bus from UART1 to UART2 did not resolve the issue.
+
+Independent diagnostic builds on the original physical UART0 console
+produced all 19 records without corruption both when the first startup
+log was moved after UART1 initialization and when a 50 ms delay preceded
+initialization. The integration uses the former solution: initialize
+UART1 before the first normal log, without adding an arbitrary delay.
+The logger is installed early so initialization errors remain reportable.
+Keep subsequent UART initialization ahead of normal console output.
+The original probe already follows this ordering.
+
+GPIO mapping, baud rate, console backend, logger, timing hypotheses,
+inhibition and register dialogue are unchanged. The diagnostic results
+do not qualify the committed firmware or establish physical UART bounds.

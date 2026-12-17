@@ -1,0 +1,120 @@
+# ESP integration — TMC-12
+
+One crate and one functional API. Keep the qualified generic core and
+transport::Uart contract unchanged. Add adapter/mod.rs and adapter/esp.rs
+only when the implementation is supported. No second generic UART
+abstraction, no standalone adapter crate, no speculative platform modules.
+
+First target: ESP32-S3 (Xtensa), eventual ESP32-P4 (RISC-V).
+Optional chip-specific Cargo features select esp-hal; default build remains
+dependency-free. Only implemented and qualified chip support is advertised.
+Use ESP-HAL directly; no mandatory embedded-io dependency in this crate.
+Place the standalone qualification firmware under examples/esp32-s3.
+
+## Initial source audit
+
+Candidate HAL reference (not yet a dependency selection): ESP-HAL 1.1.1,
+https://docs.espressif.com/projects/rust/esp-hal/1.1.1/esp32s3/src/esp_hal/uart/mod.rs.html
+
+- RX: read_buffered and check_for_rx_errors are candidate primitives;
+  confirm bounded execution and error handling including overflow.
+- TX: write_ready and write are candidate primitives; verify bounded
+  progress with exclusive ownership and no hardware flow control.
+- TX completion: blocking flush is not suitable. Investigate latched
+  TxDone status, clearing before emission and actual final stop bit.
+- Monotonic time: inspect esp-hal time::Instant and clock constraints.
+- RX arming: establish clean capture before any transmit, no discarded
+  early slave response.
+- Echo: shared PDN_UART via 1 kohm TX resistor normally produces local
+  echo. Do not infer the boundary from matching byte values or FIFO
+  arrival time. Investigate independent hardware event/capture evidence
+  or a qualified physical echo-suppression mechanism.
+- Cancellation: stop future submissions and allow bounded completion of
+  already queued transmission if cancellation contract can be proven.
+  No unbounded flush or false completion.
+- Drain: account for hardware FIFO, any software buffers and latency L.
+- Idle: establish continuous high interval using adequate hardware
+  observation or independently justified quiescence. Polling pin level
+  alone is insufficient. Investigate GPIO edge latch / capture peripheral;
+  prove coverage, error/overflow behavior and timing boundaries.
+- G: response interbyte bound must be justified for supported envelope.
+  Bench observations alone do not prove a universal maximum.
+
+Unresolved primitives must fail closed, not return fabricated Complete.
+The experimental TMC-12B adapter may be exercised on the inhibited bench;
+production support is not authorized until the contract is qualified.
+Unstable HAL interfaces require a pinned version and explicit review.
+The generic driver must not acquire ESP-specific dependencies by default.
+
+## Physical profile
+
+Two BTT TMC2209 V1.3, addresses 0 and 1, common ground, VIO 3.3 V.
+PDN_UART common bus: master RX direct, TX through 1 kohm, R10 absent.
+ENN high and STEP inhibited throughout initial communication tests.
+No automatic activation or motion. GPIO mapping is firmware configuration,
+not hardcoded in the generic driver. VM and decoupling verified before
+power-stage tests.
+
+## Milestones
+
+- TMC-12A: source audit and concrete adapter feasibility, freeze HAL
+  revision and hardware capabilities. No physical PASS.
+- TMC-12B: implement optional ESP adapter with bounded operations.
+- TMC-12C: compile standalone S3 qualification firmware; validate core
+  default build and RISC-V regression.
+- TMC-12D: electrical and temporal qualification, including earliest
+  reply, echo, cancellation, drainage and continuous idle evidence.
+- TMC-12E: two-node transactions and representative recovery faults.
+- TMC-12F: motor operation and current/motion measurements.
+
+P4 is a later target; S3 PASS does not qualify P4. No Teensy or STM32
+features or empty files until actual support is implemented.
+
+## TMC-12B — experimental implementation
+
+The optional `esp32s3` feature selects esp-hal 1.1.1 (unstable API) and
+the ROM pin 0.1.4. The default library build has no active dependency.
+`adapter::esp::EspUart` owns the blocking UART and an independent input,
+uses the existing `transport::Uart` trait, and has no default timing
+profile. Board wiring belongs to the application, not the driver.
+
+The adapter requires external initial quiescence, exclusive ownership of
+UART and monitor interrupts, stable clocks, 8N1, no flow control, one
+master and no unsolicited traffic. Its lower bit-time and minimum
+turnaround assumptions apply only to the supported transaction envelope;
+arbitrary waveform corruption or an unexpected valid request on the wire
+is not qualified. The 8-byte write profile assumes an intact write on the
+wire, which does not elicit a reply.
+
+Echo is collected into a nine-byte staging buffer during TX completion
+polling whenever RX has data. A final snapshot is taken during the same
+polling stage, after the conservative TxDone bound plus delivery, even
+if the FIFO appears empty. Each snapshot must fit entirely before the
+unchanged earliest possible reply boundary. No staged bytes are published
+until that final snapshot succeeds. A missed window returns Unavailable,
+never guessed echo based on bytes or count. The caller's snapshot bound
+must cover preemption and HAL execution; a measured overrun invalidates
+the candidate profile and transaction. A ninth classified byte is extra
+echo. Cancellation never continues echo capture and recovery clears
+staged data. This reduces post-TX scheduling overhead but cannot guarantee
+success if the final proof window is missed.
+
+Cancellation stops further submissions and polls completion of accepted
+bytes, not a blocking flush. Idle coverage uses an AnyEdge latch with
+arming/check margins; interruption, missed coverage or activity after the
+start boundary fails closed. Drain observes the absolute delivery
+boundary BEFORE its final empty FIFO snapshot. All bounds, including
+G, L, TxDone and GPIO synchronization, remain qualification obligations.
+
+The `integration` binary in examples/esp32-s3 uses Bus::initialize,
+typed IOIN / IFCNT reads and diagnostics on addresses 0 and 1. Its numeric
+bounds are EXPLICIT EXPERIMENTAL HYPOTHESES, not certified values.
+No motor enable, motor parameters or motion commands. Failure halts without
+retry; do not activate the drivers based on a passing run.
+
+HAL fault-path caveat: read_buffered calls check_for_errors; the overflow
+path resets RX FIFO and executes a register synchronization wait in
+esp-hal 1.1.1 on S3. A finite hardware synchronization bound (or a bounded
+alternative) remains required; the synchronous transport cannot preempt
+that HAL call. This is a production qualification blocker, not solved by
+the experimental polling budget.

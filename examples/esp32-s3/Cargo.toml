@@ -1,0 +1,27 @@
+[package]
+name = "tmc2209-s3-probe"
+version = "0.1.0"
+edition = "2021"
+publish = false
+default-run = "tmc2209-s3-probe"
+
+[dependencies]
+rust-tmc2209 = { path = "../..", features = ["esp32s3"] }
+esp-hal = { version = "=1.1.1", features = ["esp32s3", "unstable"] }
+esp-println = { version = "=0.17.0", default-features = false, features = ["esp32s3", "uart", "critical-section"] }
+esp-bootloader-esp-idf = { version = "=0.5.0", features = ["esp32s3"] }
+
+# Constrain the transitive ROM dependency to the generation compatible
+# with the ESP Xtensa Rust 1.97 toolchain used for qualification.
+esp-rom-sys = "=0.1.4"
+
+# Shared iOBEWi logging, only used in the integration binary. Keep the
+# already qualified Espressif generation; the current ESP console connector
+# selects a newer esp-println and its ring selects a newer HAL.
+iobewi-log = { git = "https://github.com/iobewi/rust-mcu-libs", rev = "e294a5d89960fce71e1dcf91d6cadf755928e9fe" }
+iobewi-console = { git = "https://github.com/iobewi/rust-mcu-libs", rev = "e294a5d89960fce71e1dcf91d6cadf755928e9fe", features = ["log"] }
+log = "0.4"
+
+[profile.release]
+opt-level = 2
+debug = 2
