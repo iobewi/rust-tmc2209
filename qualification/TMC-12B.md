@@ -51,3 +51,23 @@ complete dialogue evidence remains indeterminate.
 - If logs are interleaved or missing again, preserve both raw capture and
   server history without guessing the cause or blindly resetting.
   Physical transport guarantees remain BLOCKED.
+
+## Differential UART2 integration
+
+Base 36b823177767888093fa0c3203856eb3b8fa96ed: both binaries build and
+lint; original USB/UART capture remained incomplete (10/19). The user's
+native USB Serial/JTAG capture contained all 19 records in the last
+complete run (IOIN 21000041/21000045, IFCNT 9/9, epoch 1, sequences 3/6,
+GSTAT before and after 0, INTEGRATION_FINISHED). This is not a resolution
+of USB/UART corruption or a physical timing proof.
+
+The only executable difference from that base is UART1 -> UART2 in the
+integration binary, with the same GPIO8/9/17. Verify the differential
+build, then deliver the integration binary via IDLab after confirming
+external inhibition and target identity. Use the original USB/UART
+connection, capture all 19 records from one uninterrupted start, and
+report each independently decoded value. Do not silently use native USB
+as a substitute for this test. Repeat only with user authorization.
+Do not change IDLab, console logger, wiring, timing bounds, or motor
+configuration during this comparison. The specific cause is not
+established by port substitution alone. Do not merge.

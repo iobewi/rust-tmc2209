@@ -6,7 +6,8 @@ dependency or source change. No physical PASS is implied by compilation.
 ## Setup — installed ESP32-S3 board
 
 VL53X-0 through VL53X-3 are board connector names, not sensor IDs.
-The two BTT TMC2209 V1.3 modules share one UART1 bus.
+The two BTT TMC2209 V1.3 modules share one UART bus. The original
+probe uses UART1; the integration candidate uses UART2 with identical pins.
 
 | Signal | GPIO | Connection |
 | --- | --- | --- |
@@ -140,3 +141,15 @@ there is no logging inside the adapter or polling windows. Panic output
 uses the same line buffer directly, even before logger initialization.
 A complete capture must contain every expected record in order, not only
 the final marker; IDLab corruption is not presumed fixed by the logger.
+
+## UART2 differential isolation attempt
+
+The integration binary now owns UART2 instead of UART1. TX remains GPIO9,
+RX GPIO8 and monitor GPIO17. The baud rate (19200), UART0 console selection,
+logging implementation, timing hypotheses, register dialogue, inhibition,
+and original probe binary are unchanged. This isolates the peripheral
+choice as the only executable change. Validate on the original USB/UART
+console path via IDLab, not merely native USB Serial/JTAG. A complete
+USB/UART capture after the change would support, but not prove, the
+UART1 interference hypothesis. A native USB capture alone is a workaround
+and does not close the USB/UART console anomaly.

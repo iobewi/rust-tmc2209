@@ -109,7 +109,7 @@ fn main() -> ! {
     info!("TMC-12B EXPERIMENTAL: motors inhibited, timing bounds unqualified");
     let uart = must(
         "uart",
-        Uart::new(p.UART1, Config::default().with_baudrate(19_200)),
+        Uart::new(p.UART2, Config::default().with_baudrate(19_200)),
     )
     .with_tx(p.GPIO9)
     .with_rx(p.GPIO8);
