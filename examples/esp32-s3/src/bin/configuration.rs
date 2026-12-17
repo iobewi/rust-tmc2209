@@ -171,12 +171,7 @@ fn snapshot(bus: &mut Bus<EspUart<'_>>, address: Address, step: usize) -> Snapsh
     result
 }
 
-fn verify_accepted(
-    bus: &Bus<EspUart<'_>>,
-    address: Address,
-    config: PreparedConfig,
-    step: usize,
-) {
+fn verify_accepted(bus: &Bus<EspUart<'_>>, address: Address, config: PreparedConfig, step: usize) {
     // All persistent configuration words, plus the zero VACTUAL command.
     // These are write-only: acceptance is not a hardware readback.
     for (register, expected) in [
@@ -287,7 +282,11 @@ fn main() -> ! {
         ];
         require(
             "target IFCNT delta",
-            (observed[target].counter.wrapping_sub(baseline[target].counter) & 0xff) == 13,
+            (observed[target]
+                .counter
+                .wrapping_sub(baseline[target].counter)
+                & 0xff)
+                == 13,
         );
         require(
             "target readback",
