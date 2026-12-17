@@ -222,7 +222,7 @@ fn wait_interruptible(button: &Input<'_>, milliseconds: u32) -> Result<(), Motio
 
 fn wait_for_arm(button: &Input<'_>) -> Result<bool, MotionError> {
     let mut gate = ArmGate::new();
-    // Two minutes maximum, sampling at intervals of at least one millisecond.
+    // Finite attempt budget, roughly two minutes at one millisecond per sample.
     for _ in 0..120_000 {
         if gate.sample(button.is_low()) {
             return Ok(true);

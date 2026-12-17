@@ -2,8 +2,8 @@
 #[path = "../examples/esp32-s3/src/motion_plan.rs"]
 mod motion_plan;
 use motion_plan::{
-    period_us, ArmGate, Axis, CRUISE_PERIOD_US, LEGS, PULSES, RAMP_PULSES,
-    START_PERIOD_US, STEP_HIGH_US,
+    period_us, ArmGate, Axis, CRUISE_PERIOD_US, LEGS, PULSES, RAMP_PULSES, START_PERIOD_US,
+    STEP_HIGH_US,
 };
 
 #[test]
@@ -22,7 +22,10 @@ fn pulse_plan_is_symmetric_bounded_and_balanced() {
             assert!(period <= period_us(i - 1));
         }
     }
-    for (pair, axis) in LEGS.chunks_exact(2).zip([Axis::Left, Axis::Right, Axis::Both]) {
+    for (pair, axis) in LEGS
+        .chunks_exact(2)
+        .zip([Axis::Left, Axis::Right, Axis::Both])
+    {
         assert_eq!(pair[0].axis, axis);
         assert_eq!(pair[1].axis, axis);
         assert!(!pair[0].high_dir);

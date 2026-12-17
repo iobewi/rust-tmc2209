@@ -26,12 +26,30 @@ pub struct Leg {
 }
 
 pub const LEGS: [Leg; 6] = [
-    Leg { axis: Axis::Left, high_dir: false },
-    Leg { axis: Axis::Left, high_dir: true },
-    Leg { axis: Axis::Right, high_dir: false },
-    Leg { axis: Axis::Right, high_dir: true },
-    Leg { axis: Axis::Both, high_dir: false },
-    Leg { axis: Axis::Both, high_dir: true },
+    Leg {
+        axis: Axis::Left,
+        high_dir: false,
+    },
+    Leg {
+        axis: Axis::Left,
+        high_dir: true,
+    },
+    Leg {
+        axis: Axis::Right,
+        high_dir: false,
+    },
+    Leg {
+        axis: Axis::Right,
+        high_dir: true,
+    },
+    Leg {
+        axis: Axis::Both,
+        high_dir: false,
+    },
+    Leg {
+        axis: Axis::Both,
+        high_dir: true,
+    },
 ];
 
 /// Symmetric period ramp (not constant angular acceleration).
