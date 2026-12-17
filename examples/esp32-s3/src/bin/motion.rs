@@ -406,7 +406,10 @@ fn main() -> ! {
         let elapsed = match result {
             Ok(elapsed) => elapsed,
             Err(error) => {
-                error!("MOTION_STOP stage={} cause={:?}; drivers inhibited", stage, error);
+                error!(
+                    "MOTION_STOP stage={} cause={:?}; drivers inhibited",
+                    stage, error
+                );
                 halt();
             }
         };
@@ -416,7 +419,10 @@ fn main() -> ! {
         );
         check_nodes(&mut bus, addresses, stage);
         if let Err(error) = wait_interruptible(&button, 500) {
-            error!("MOTION_STOP stage={} cause={:?}; drivers inhibited", stage, error);
+            error!(
+                "MOTION_STOP stage={} cause={:?}; drivers inhibited",
+                stage, error
+            );
             halt();
         }
     }
