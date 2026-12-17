@@ -90,3 +90,21 @@ The core, adapter, dependency versions, probe, timing hypotheses and
 hardware configuration are unchanged. The diagnostic builds are evidence
 for the correction, not a qualification of the new committed candidate.
 Physical transport guarantees remain BLOCKED.
+
+## Staged echo capture
+
+On 9ef7e08 the UART0 console was clean, but the independent integration
+run failed with EchoBoundaryUnavailable. The subsequent user capture
+contained five complete nominal runs and seven initialization failures
+with the same error (two incomplete starts excluded). This establishes
+intermittency, not its exact timing cause.
+
+Collect available echo during TX completion polling and perform the
+final delivery-boundary snapshot before returning completion to the bus.
+Keep every snapshot strictly before the existing earliest reply cutoff;
+do not infer the boundary from matching bytes or expected echo length.
+The host timing-policy tests cover early collection, waiting for RX
+delivery, missed windows, overrun and arithmetic overflow. The firmware,
+bounds, hardware mapping, console and qualified generic core are unchanged.
+Physical guarantees remain BLOCKED; nominal robustness must be checked
+on the new image, and a missed final window must still fail closed.

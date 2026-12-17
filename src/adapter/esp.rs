@@ -10,6 +10,7 @@ use esp_hal::{
     Blocking,
 };
 
+use super::echo_capture::{snapshot_valid, Capture, Plan};
 use crate::transport::{EchoEvent, Progress, Tick, Timing, Uart};
 
 /// All values are microseconds. The adapter has no qualified default bounds.
@@ -71,7 +72,7 @@ pub struct EspUart<'d> {
     echo: [u8; 9],
     echo_len: usize,
     echo_pos: usize,
-    snapshot_done: bool,
+    capture: Capture,
     idle_interval: Option<(Tick, Tick)>,
     idle_armed: bool,
 }
@@ -108,7 +109,7 @@ impl<'d> EspUart<'d> {
             echo: [0; 9],
             echo_len: 0,
             echo_pos: 0,
-            snapshot_done: false,
+            capture: Capture::Collecting,
             idle_interval: None,
             idle_armed: false,
         })
@@ -150,6 +151,51 @@ impl<'d> EspUart<'d> {
         }
         self.active_tx = false;
         Ok(Progress::Complete(end))
+    }
+
+    // Capture while TX is in progress, then take the final snapshot in the
+    // same polling stage that observes physical TX completion. No echo is
+    // published until the final delivery boundary is established.
+    fn poll_capture(&mut self) -> Result<(), EspError> {
+        if self.capture != Capture::Collecting {
+            return Ok(());
+        }
+        let ready = self.uart.read_ready();
+        let before = Self::clock();
+        let plan = self
+            .capture
+            .plan(
+                before,
+                self.end,
+                self.bounds.timing.delivery,
+                self.cutoff,
+                self.bounds.snapshot,
+                ready,
+            )
+            .ok_or(EspError::Clock)?;
+        match plan {
+            Plan::Wait => return Ok(()),
+            Plan::Missed => {
+                self.capture = Capture::Unavailable;
+                return Ok(());
+            }
+            Plan::Collect | Plan::Finalize => {}
+        }
+
+        // Even a full staging buffer is retained until finalization. A
+        // ninth classified byte is an extra echo, not a valid boundary.
+        let count = self
+            .uart
+            .read_buffered(&mut self.echo[self.echo_len..])
+            .map_err(EspError::Rx)?;
+        let after = Self::clock();
+        self.echo_len += count;
+        if !snapshot_valid(before, after, self.cutoff, self.bounds.snapshot) {
+            self.capture = Capture::Unavailable;
+        } else if plan == Plan::Finalize {
+            self.capture = Capture::Complete;
+        }
+        Ok(())
     }
 
     fn earliest_reply(&self, start: Tick, len: usize) -> Result<Tick, EspError> {
@@ -211,7 +257,7 @@ impl Uart for EspUart<'_> {
         self.end = None;
         self.echo_len = 0;
         self.echo_pos = 0;
-        self.snapshot_done = false;
+        self.capture = Capture::Collecting;
         self.phase = Phase::Armed;
         Ok(())
     }
@@ -250,10 +296,13 @@ impl Uart for EspUart<'_> {
             return Err(EspError::State);
         }
         let result = self.poll_end()?;
-        if matches!(result, Progress::Complete(_)) {
+        self.poll_capture()?;
+        if matches!(result, Progress::Complete(_)) && self.capture != Capture::Collecting {
             self.phase = Phase::Echo;
+            Ok(result)
+        } else {
+            Ok(Progress::Pending)
         }
-        Ok(result)
     }
 
     fn try_echo(&mut self) -> Result<EchoEvent, Self::Error> {
@@ -263,30 +312,9 @@ impl Uart for EspUart<'_> {
         if self.phase != Phase::Echo {
             return Err(EspError::State);
         }
-        if !self.snapshot_done {
-            let end = self.end.ok_or(EspError::State)?;
-            let before = Self::clock();
-            if Self::add(before, self.bounds.snapshot)? >= self.cutoff {
-                self.phase = Phase::Failed;
-                return Ok(EchoEvent::Unavailable);
-            }
-            if before < Self::add(end, self.bounds.timing.delivery)? {
-                return Ok(EchoEvent::Pending);
-            }
-            // Read only inside an independently bounded snapshot window.
-            // Retain ambiguous bytes in staging until explicit recovery.
-            self.echo_len = self
-                .uart
-                .read_buffered(&mut self.echo)
-                .map_err(EspError::Rx)?;
-            let after = Self::clock();
-            if after >= self.cutoff
-                || after.checked_sub(before).ok_or(EspError::Clock)? > self.bounds.snapshot
-            {
-                self.phase = Phase::Failed;
-                return Ok(EchoEvent::Unavailable);
-            }
-            self.snapshot_done = true;
+        if self.capture != Capture::Complete {
+            self.phase = Phase::Failed;
+            return Ok(EchoEvent::Unavailable);
         }
         if self.echo_pos < self.echo_len {
             let byte = self.echo[self.echo_pos];
@@ -366,7 +394,7 @@ impl Uart for EspUart<'_> {
         self.reset_idle();
         self.echo_len = 0;
         self.echo_pos = 0;
-        self.snapshot_done = false;
+        self.capture = Capture::Collecting;
         self.phase = Phase::Quiet;
         Ok(Progress::Complete(()))
     }

@@ -86,13 +86,18 @@ arbitrary waveform corruption or an unexpected valid request on the wire
 is not qualified. The 8-byte write profile assumes an intact write on the
 wire, which does not elicit a reply.
 
-Echo is captured into a nine-byte staging buffer only after the
-conservative TxDone bound plus delivery, and only if the entire independently
-bounded snapshot can finish before the earliest possible reply. A missed
-window returns Unavailable, never guessed echo based on bytes or count.
-The caller's snapshot bound must cover preemption and HAL execution; a
-measured overrun invalidates the candidate profile and the transaction.
-Ambiguous staged bytes are not classified as echo.
+Echo is collected into a nine-byte staging buffer during TX completion
+polling whenever RX has data. A final snapshot is taken during the same
+polling stage, after the conservative TxDone bound plus delivery, even
+if the FIFO appears empty. Each snapshot must fit entirely before the
+unchanged earliest possible reply boundary. No staged bytes are published
+until that final snapshot succeeds. A missed window returns Unavailable,
+never guessed echo based on bytes or count. The caller's snapshot bound
+must cover preemption and HAL execution; a measured overrun invalidates
+the candidate profile and transaction. A ninth classified byte is extra
+echo. Cancellation never continues echo capture and recovery clears
+staged data. This reduces post-TX scheduling overhead but cannot guarantee
+success if the final proof window is missed.
 
 Cancellation stops further submissions and polls completion of accepted
 bytes, not a blocking flush. Idle coverage uses an AnyEdge latch with
