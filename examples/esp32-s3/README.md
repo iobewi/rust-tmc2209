@@ -3,21 +3,39 @@
 Experimental measurement firmware, not the production adapter. No core
 dependency or source change. No physical PASS is implied by compilation.
 
-## Setup
+## Setup — installed ESP32-S3 board
 
-Use an ESP32-S3 board with the selected GPIOs exposed and free. Verify the
-board schematic before connecting. First test ONLY with the ESP disconnected
-from TMC2209 modules: GPIO4 TX through 1 kohm to GPIO5 RX and GPIO6 monitor.
-GPIO7 is an analyzer marker. GPIO8 ENN high and GPIO9 STEP low are reserved
-for later motor-disabled tests; hold BOTH drivers disabled independently,
-including during reset/boot. Never attach a motor for this probe.
+VL53X-0 through VL53X-3 are board connector names, not sensor IDs.
+The two BTT TMC2209 V1.3 modules share one UART1 bus.
 
-After successful loopback, connect one powered BTT V1.3 at address 0 with
-common ground, compatible 3.3 V VIO and appropriate supply. TX through
-1 kohm; RX and monitor directly on PDN_UART. Set TMC_READ=true and rebuild.
-No register write or motion command is generated in TMC mode. Do not send
-the loopback patterns to a connected TMC. Check external ENN pull-ups and
-STEP inhibition before connecting power. Second slave is not needed yet.
+| Signal | GPIO | Connection |
+| --- | --- | --- |
+| TXD | 9 | Through existing 1 kohm resistor to GPIO8 |
+| RXD / PDN_UART | 8 | Both TMC2209 UART pins |
+| Activity monitor | 17 | VL53X-2, jumper directly to GPIO8 |
+| Optional analyzer marker | 18 | VL53X-2, leave unconnected without analyzer |
+| LEFT ENN / DIR / STEP | 7 / 15 / 16 | VL53X-1, address 0 |
+| RIGHT ENN / DIR / STEP | 13 / 14 / 21 | VL53X-3, address 1 |
+| MinIMU SDA / SCL | 1 / 2 | VL53X-0, untouched |
+
+Confirm wiring, common ground, compatible 3.3 V VIO, module addresses
+and appropriate supply before starting. Check independent external ENN
+inhibition and STEP inhibition for BOTH drivers, including during reset
+and boot. Firmware sets ENN high and STEP/DIR low on both drivers before
+initializing UART. Never attach a motor for this probe.
+
+Default TMC_READ=true sends exactly one read-only IOIN request per slave
+(address 0 then address 1), assuming neither capture aborts. No register
+write or motion command is generated in this mode. Expected request bytes:
+
+- LEFT: 05 00 06 6f
+- RIGHT: 05 01 06 d9
+
+Optional loopback: physically disconnect BOTH TMC2209 modules from the UART
+bus first, then set TMC_READ=false in a disposable build and use the existing
+GPIO9-to-GPIO8 1 kohm connection and GPIO17 monitor jumper. Never send
+loopback patterns to connected TMC2209 modules. Restore the read-only
+candidate before reconnecting them.
 
 ## Build and run
 
@@ -36,28 +54,39 @@ resolution. SHA-256: 0ab87840f346a1aa97252b7fbcea3c8a47ca035426968ef5add67145904
 
 ## Capture
 
-Record serial console and analyzer traces of TX, PDN_UART and GPIO7.
+Record the serial console. If an analyzer is available, also record traces
+of TXD, PDN_UART and GPIO18. An analyzer is not required for the preliminary
+software-observation campaign, but wire-level guarantees remain unqualified
+without suitable independent measurements.
 Marker high begins immediately before submission; falling marks observed
 TxDone (or capture termination on failure). Later marker pulse brackets
 GPIO idle observation. UART logging occurs after each timed capture, not
 during it. Compare software observation timestamps with actual wire events;
 they are not hardware capture timestamps.
 
-Default 19200 baud, 4/8-byte loopback, read-only IOIN requests in TMC mode.
+Default 19200 baud, read-only IOIN requests to addresses 0 and 1.
+A nominal capture should contain the four transmitted bytes followed by a
+valid eight-byte IOIN reply (05 ff 06, four data bytes, CRC). Independently
+validate CRC and the IOIN VERSION field for each capture. Record the raw
+bytes, not only the number of bytes. The firmware does not classify echo.
+Detached loopback uses 4/8-byte frames.
 Repeat with INJECT_DELAY_US and baud changes recorded. Observe missing,
 extra or corrupted bytes, framing/overflow, delayed polling and edge latch
 retention. The monitor is rearmed before each frame and idle window.
 Activity includes a set latch or disabled listening (the default GPIO
 handler can disarm detection at the first event). An incomplete idle
-window is explicitly reported. For idle test inject a compatible externally driven low pulse
-through a safe interface (no push-pull contention), wholly within marker
-interval; also test quiet high, stuck low and boundary pulses.
+window is explicitly reported. For the instrumented idle test only, inject a compatible externally driven
+low pulse through a verified safe interface (no push-pull contention), wholly
+within the marker interval; also test quiet high, stuck low and boundary
+pulses. Without that equipment, skip pulse injection and report BLOCKED for
+those tests; do not short or manually drive the live bus.
 Do not infer continuous idle or echo separation from this probe alone.
 Capture duration/poll exhaustion and missing TxDone are not success.
 Reset to repeat. No automatic retry or motor activation.
 
 ## Remaining work
 
-Build and flash have not yet been verified. This is a measurement tool,
+The previous mapping was independently build-qualified. This new mapping
+requires differential build and flash qualification. This is a measurement tool,
 not a Uart implementation. Cancellation, bounded delivery, independent
 echo boundary, and continuous-idle guarantees remain TMC-12A obligations.
