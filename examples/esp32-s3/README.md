@@ -90,3 +90,29 @@ The previous mapping was independently build-qualified. This new mapping
 requires differential build and flash qualification. This is a measurement tool,
 not a Uart implementation. Cancellation, bounded delivery, independent
 echo boundary, and continuous-idle guarantees remain TMC-12A obligations.
+
+## TMC-12B integration candidate
+
+The original probe source and default binary are retained. The nested
+manifest enables the optional ESP32-S3 adapter in the root crate. To build
+the new integration executable from this directory:
+
+    cargo +esp build --release --locked --bin integration
+    espflash save-image --chip esp32s3 target/xtensa-esp32s3-none-elf/release/integration integration.bin
+
+Deliver exclusively via IDLab after verifying the target, image, partition,
+and external inhibition. Never run the integration with motors attached.
+Unlike the read-only probe, initialization through Bus writes NODECONF and
+conditionally acknowledges GSTAT reset; it confirms NODECONF via IFCNT.
+The firmware performs typed IOIN/IFCNT reads and diagnostics on both nodes
+then halts, leaving ENN high and STEP low. It sends no motion commands.
+
+Bounds in the integration binary are experimental hypotheses only. A
+failure must be reported, not bypassed by removing echo verification or
+relaxing bounds until the run passes. No physical PASS is implied by build
+or communication success. See docs/esp-integration.md.
+
+The probe lock was amended for the local root dependency without changing
+existing registry package versions. The old SHA in the earlier probe
+qualification applies to the previous standalone lock, not this candidate.
+Validate the new lock using Cargo --locked before flashing.

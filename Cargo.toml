@@ -5,4 +5,10 @@ edition = "2021"
 publish = false
 description = "Hardware-agnostic no_std driver for the TMC2209"
 
+[features]
+default = []
+esp32s3 = ["dep:esp-hal", "dep:esp-rom-sys", "esp-hal/esp32s3", "esp-hal/unstable"]
+
 [dependencies]
+esp-hal = { version = "=1.1.1", optional = true }
+esp-rom-sys = { version = "=0.1.4", optional = true }

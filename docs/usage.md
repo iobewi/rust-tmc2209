@@ -1,6 +1,7 @@
 # Public API usage
 
-The generic crate owns no GPIO and does not provide an ESP32 UART adapter.
+The generic core owns no GPIO. The optional experimental ESP32-S3 adapter
+is described in esp-integration.md; it is not yet physically qualified.
 An application supplies a bounded Uart implementation, a conservative
 Timing model and a fixed address topology. Read architecture.md before
 implementing the adapter. Echo::Absent is valid only when local echo

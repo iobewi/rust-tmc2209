@@ -1006,6 +1006,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b1376b15f3ff160e9b1e8ea564ce427f2f6fcf77528cc0a8bf405cb476f9cea7"
 
 [[package]]
+name = "rust-tmc2209"
+version = "0.1.0"
+dependencies = [
+ "esp-hal",
+ "esp-rom-sys",
+]
+
+[[package]]
 name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1147,6 +1155,7 @@ dependencies = [
  "esp-hal",
  "esp-println",
  "esp-rom-sys",
+ "rust-tmc2209",
 ]
 
 [[package]]

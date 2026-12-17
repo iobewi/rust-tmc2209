@@ -6,6 +6,8 @@
 #![forbid(unsafe_code)]
 
 pub mod address;
+#[cfg(feature = "esp32s3")]
+pub mod adapter;
 pub mod bus;
 pub mod config;
 pub mod crc;

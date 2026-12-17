@@ -41,7 +41,8 @@ https://docs.espressif.com/projects/rust/esp-hal/1.1.1/esp32s3/src/esp_hal/uart/
   Bench observations alone do not prove a universal maximum.
 
 Unresolved primitives must fail closed, not return fabricated Complete.
-No production adapter is authorized until the contract is implementable.
+The experimental TMC-12B adapter may be exercised on the inhibited bench;
+production support is not authorized until the contract is qualified.
 Unstable HAL interfaces require a pinned version and explicit review.
 The generic driver must not acquire ESP-specific dependencies by default.
 
@@ -68,3 +69,47 @@ power-stage tests.
 
 P4 is a later target; S3 PASS does not qualify P4. No Teensy or STM32
 features or empty files until actual support is implemented.
+
+## TMC-12B — experimental implementation
+
+The optional `esp32s3` feature selects esp-hal 1.1.1 (unstable API) and
+the ROM pin 0.1.4. The default library build has no active dependency.
+`adapter::esp::EspUart` owns the blocking UART and an independent input,
+uses the existing `transport::Uart` trait, and has no default timing
+profile. Board wiring belongs to the application, not the driver.
+
+The adapter requires external initial quiescence, exclusive ownership of
+UART and monitor interrupts, stable clocks, 8N1, no flow control, one
+master and no unsolicited traffic. Its lower bit-time and minimum
+turnaround assumptions apply only to the supported transaction envelope;
+arbitrary waveform corruption or an unexpected valid request on the wire
+is not qualified. The 8-byte write profile assumes an intact write on the
+wire, which does not elicit a reply.
+
+Echo is captured into a nine-byte staging buffer only after the
+conservative TxDone bound plus delivery, and only if the entire independently
+bounded snapshot can finish before the earliest possible reply. A missed
+window returns Unavailable, never guessed echo based on bytes or count.
+The caller's snapshot bound must cover preemption and HAL execution; a
+measured overrun invalidates the candidate profile and the transaction.
+Ambiguous staged bytes are not classified as echo.
+
+Cancellation stops further submissions and polls completion of accepted
+bytes, not a blocking flush. Idle coverage uses an AnyEdge latch with
+arming/check margins; interruption, missed coverage or activity after the
+start boundary fails closed. Drain observes the absolute delivery
+boundary BEFORE its final empty FIFO snapshot. All bounds, including
+G, L, TxDone and GPIO synchronization, remain qualification obligations.
+
+The `integration` binary in examples/esp32-s3 uses Bus::initialize,
+typed IOIN / IFCNT reads and diagnostics on addresses 0 and 1. Its numeric
+bounds are EXPLICIT EXPERIMENTAL HYPOTHESES, not certified values.
+No motor enable, motor parameters or motion commands. Failure halts without
+retry; do not activate the drivers based on a passing run.
+
+HAL fault-path caveat: read_buffered calls check_for_errors; the overflow
+path resets RX FIFO and executes a register synchronization wait in
+esp-hal 1.1.1 on S3. A finite hardware synchronization bound (or a bounded
+alternative) remains required; the synchronous transport cannot preempt
+that HAL call. This is a production qualification blocker, not solved by
+the experimental polling budget.
