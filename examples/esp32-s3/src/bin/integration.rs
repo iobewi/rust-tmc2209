@@ -106,13 +106,15 @@ fn main() -> ! {
 
     iobewi_log::install(console_print, module_path!());
     core::hint::black_box(&iobewi_console::STAMP);
-    info!("TMC-12B EXPERIMENTAL: motors inhibited, timing bounds unqualified");
+    // ESP32-S3 UARTs share FIFO memory. esp-hal 1.1.1 resets it on the
+    // first UART initialization, so create the bus UART before logging.
     let uart = must(
         "uart",
-        Uart::new(p.UART2, Config::default().with_baudrate(19_200)),
+        Uart::new(p.UART1, Config::default().with_baudrate(19_200)),
     )
     .with_tx(p.GPIO9)
     .with_rx(p.GPIO8);
+    info!("TMC-12B EXPERIMENTAL: motors inhibited, timing bounds unqualified");
     let monitor = Input::new(p.GPIO17, InputConfig::default().with_pull(Pull::None));
     let adapter = must("adapter", EspUart::new(uart, monitor, BOUNDS));
     let timing = adapter.timing();

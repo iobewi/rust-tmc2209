@@ -6,8 +6,8 @@ dependency or source change. No physical PASS is implied by compilation.
 ## Setup — installed ESP32-S3 board
 
 VL53X-0 through VL53X-3 are board connector names, not sensor IDs.
-The two BTT TMC2209 V1.3 modules share one UART bus. The original
-probe uses UART1; the integration candidate uses UART2 with identical pins.
+The two BTT TMC2209 V1.3 modules share one UART bus. Both the original
+probe and the integration candidate use UART1. UART0 is the console.
 
 | Signal | GPIO | Connection |
 | --- | --- | --- |
@@ -140,16 +140,24 @@ retained per node. Logs are emitted only between complete bus operations;
 there is no logging inside the adapter or polling windows. Panic output
 uses the same line buffer directly, even before logger initialization.
 A complete capture must contain every expected record in order, not only
-the final marker; IDLab corruption is not presumed fixed by the logger.
+the final marker; the logger alone did not resolve the UART0 corruption.
 
-## UART2 differential isolation attempt
+## UART0 console initialization order
 
-The integration binary now owns UART2 instead of UART1. TX remains GPIO9,
-RX GPIO8 and monitor GPIO17. The baud rate (19200), UART0 console selection,
-logging implementation, timing hypotheses, register dialogue, inhibition,
-and original probe binary are unchanged. This isolates the peripheral
-choice as the only executable change. Validate on the original USB/UART
-console path via IDLab, not merely native USB Serial/JTAG. A complete
-USB/UART capture after the change would support, but not prove, the
-UART1 interference hypothesis. A native USB capture alone is a workaround
-and does not close the USB/UART console anomaly.
+On ESP32-S3, the UARTs share FIFO memory. In esp-hal 1.1.1 the first
+UART memory clock request resets this memory. Initializing a bus UART
+after emitting a console record can corrupt UART0 output. Switching the
+bus from UART1 to UART2 did not resolve the issue.
+
+Independent diagnostic builds on the original physical UART0 console
+produced all 19 records without corruption both when the first startup
+log was moved after UART1 initialization and when a 50 ms delay preceded
+initialization. The integration uses the former solution: initialize
+UART1 before the first normal log, without adding an arbitrary delay.
+The logger is installed early so initialization errors remain reportable.
+Keep subsequent UART initialization ahead of normal console output.
+The original probe already follows this ordering.
+
+GPIO mapping, baud rate, console backend, logger, timing hypotheses,
+inhibition and register dialogue are unchanged. The diagnostic results
+do not qualify the committed firmware or establish physical UART bounds.

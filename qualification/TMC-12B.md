@@ -71,3 +71,22 @@ as a substitute for this test. Repeat only with user authorization.
 Do not change IDLab, console logger, wiring, timing bounds, or motor
 configuration during this comparison. The specific cause is not
 established by port substitution alone. Do not merge.
+
+## UART0 console initialization-order correction
+
+Independent diagnostic campaign f9da12b475a8453e837a42ee96832415:
+the physical UART0 console produced 10/19 records on 36b8231 with UART1
+and 1/19 on d03c39a with UART2. Both diagnostic variants using UART1
+produced 19/19 clean, ordered records: (a) moving the first startup log
+after UART initialization, and (b) keeping the original order but adding
+a 50 ms delay before UART initialization. Both completed dialogue with
+the two inhibited TMC2209 nodes. This supports the shared UART FIFO
+memory reset explanation in esp-hal 1.1.1, rather than a capture fault
+in IDLab. The exact wire-level timing was not measured.
+
+The correction returns to UART1 and adopts variant (a) with no delay.
+The early logger installation and initialization-error path are retained.
+The core, adapter, dependency versions, probe, timing hypotheses and
+hardware configuration are unchanged. The diagnostic builds are evidence
+for the correction, not a qualification of the new committed candidate.
+Physical transport guarantees remain BLOCKED.
