@@ -1,6 +1,6 @@
 # Qualification plan
 
-Status: TMC-00 through TMC-10 independently qualified; TMC-11 pending, TMC-12 physical qualification pending. Each PR identifies the exact candidate commit, source revision, commands, independent expected results, observed results and PASS/FAIL/BLOCKED verdicts. A missing test is not a pass. Reviewers must not change the candidate or acceptance criteria during independent qualification.
+Status: TMC-00 through TMC-11 independently software-qualified; TMC-12B nominal ESP32-S3 dialogue PASS, physical transport qualification pending; TMC-13 inhibited configuration pending. Each PR identifies the exact candidate commit, source revision, commands, independent expected results, observed results and PASS/FAIL/BLOCKED verdicts. A missing test is not a pass. Reviewers must not change the candidate or acceptance criteria during independent qualification.
 
 | ID | Scope | Acceptance evidence |
 |---|---|---|
@@ -17,6 +17,7 @@ Status: TMC-00 through TMC-10 independently qualified; TMC-11 pending, TMC-12 ph
 | TMC-10 | Diagnostics | Status and fault decoding, clear semantics, no false claims of physical measurement |
 | TMC-11 | Embedded compatibility | Host and target builds, dependency and no_std/unsafe/allocation/integer audit |
 | TMC-12 | Physical bench | Two BTT V1.3 devices, electrical validation, communication faults, motion and current measurements |
+| TMC-13 | Inhibited configuration bench | Two distinct profiles swapped between addressed nodes, verified writes and readable register readback, no motion |
 
 ## Functional traceability
 

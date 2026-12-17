@@ -161,3 +161,20 @@ The original probe already follows this ordering.
 GPIO mapping, baud rate, console backend, logger, timing hypotheses,
 inhibition and register dialogue are unchanged. The diagnostic results
 do not qualify the committed firmware or establish physical UART bounds.
+
+## TMC-13 register configuration
+
+The new `configuration` binary exercises both inhibited nodes with
+two distinct STEP/DIR profiles, then swaps them. It verifies all
+13 writes per application using IFCNT and verifies the readable
+configuration words of both devices after each step. Write-only words
+are recorded as accepted, not readback. The original two bins remain
+unchanged.
+
+    cargo +esp build --release --locked --bin configuration
+    espflash save-image --chip esp32s3 target/xtensa-esp32s3-none-elf/release/configuration configuration.bin
+
+Deliver exclusively through IDLab, with the same external inhibition,
+motor disconnection and target checks. No motion or motor current
+qualification is implied. See qualification/TMC-13.md for the expected
+words and complete console acceptance criteria.
