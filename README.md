@@ -2,7 +2,7 @@
 
 Independent, hardware-agnostic Rust driver for the Trinamic TMC2209 stepper motor driver.
 
-**Status:** TMC-00–11 independently software-qualified. Experimental ESP32-S3 adapter: TMC-12B nominal dialogue PASS (20/20 starts); physical transport guarantees remain unqualified. TMC-13 inhibited configuration qualification pending.
+**Status:** TMC-00–11 independently software-qualified. Experimental ESP32-S3 adapter: TMC-12B nominal dialogue PASS (20/20 starts); physical transport guarantees remain unqualified. TMC-13 inhibited configuration PASS (5/5 starts, 260 application writes); TMC-14 motor motion qualification pending.
 
 ## Design goals
 
@@ -15,7 +15,7 @@ Independent, hardware-agnostic Rust driver for the Trinamic TMC2209 stepper moto
 
 See [architecture](docs/architecture.md), [references](docs/references.md) and [qualification plan](qualification/README.md).
 
-See [public API usage](docs/usage.md), [ESP integration](docs/esp-integration.md), and [TMC-13 qualification](qualification/TMC-13.md).
+See [public API usage](docs/usage.md), [ESP integration](docs/esp-integration.md), and [TMC-13 qualification](qualification/TMC-13.md), and [TMC-14 qualification](qualification/TMC-14.md).
 
 ## Development
 
