@@ -22,3 +22,11 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --release --locked
       - run: cargo check --release --locked --target riscv32imafc-unknown-none-elf
+      # Temporary resolution report for the new pinned shared logging libraries.
+      - run: cargo +stable fmt --all --manifest-path examples/esp32-s3/Cargo.toml
+      - run: git diff -- examples/esp32-s3/src/bin/integration.rs
+      - run: cargo +stable metadata --manifest-path examples/esp32-s3/Cargo.toml --format-version 1 > /tmp/tmc-example-metadata.json
+      - run: |
+          echo EXAMPLE_LOCK_BEGIN
+          cat examples/esp32-s3/Cargo.lock
+          echo EXAMPLE_LOCK_END

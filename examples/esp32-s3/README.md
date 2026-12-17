@@ -50,7 +50,9 @@ The nested project deliberately isolates Xtensa and HAL dependencies from
 the root crate. Record cargo +esp --version, rustc +esp --version --verbose,
 resolved Cargo.lock and dependency tree before measurements. The manifest pins esp-hal 1.1.1, esp-println 0.17.0,
 esp-bootloader-esp-idf 0.5.0 and esp-rom-sys 0.1.4. The resolved Cargo.lock is committed; use --locked for reproducible
-resolution. SHA-256: 0ab87840f346a1aa97252b7fbcea3c8a47ca035426968ef5add67145904041a0.
+resolution. The historical standalone probe lock SHA-256 was
+0ab87840f346a1aa97252b7fbcea3c8a47ca035426968ef5add67145904041a0;
+it is not the current integration lock.
 
 ## Capture
 
@@ -116,3 +118,25 @@ The probe lock was amended for the local root dependency without changing
 existing registry package versions. The old SHA in the earlier probe
 qualification applies to the previous standalone lock, not this candidate.
 Validate the new lock using Cargo --locked before flashing.
+
+## Integration console
+
+The integration binary installs `iobewi-log` once and formats complete
+records using `iobewi-console` from rust-mcu-libs revision
+`e294a5d89960fce71e1dcf91d6cadf755928e9fe`. The existing esp-println 0.17.0
+sends each formatted record to UART0 with its critical-section feature.
+The manifest selects UART0 explicitly instead of auto-selecting USB JTAG;
+this affects the original probe's console too, but not its UART1 traffic.
+The primary console setting is uart0 (the common console default).
+The current iobewi-esp-console connector's esp-println 0.18 / optional
+esp-hal 1.2 ring is intentionally not introduced in this candidate.
+No network streaming, configuration service, or new root dependencies.
+
+The nominal integration produces 19 short records: startup, bus state,
+eight per node (IOIN, IFCNT, acquisition identity and five pairs of raw
+register words), and INTEGRATION_FINISHED. All ten diagnostic words are
+retained per node. Logs are emitted only between complete bus operations;
+there is no logging inside the adapter or polling windows. Panic output
+uses the same line buffer directly, even before logger initialization.
+A complete capture must contain every expected record in order, not only
+the final marker; IDLab corruption is not presumed fixed by the logger.

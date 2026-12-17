@@ -29,3 +29,25 @@ Independent qualification: do not modify or merge the candidate.
 Verdicts are separate: default regression, Xtensa build, dialogue,
 and physical transport guarantees. No production qualification until
 remaining hardware and timing obligations are independently established.
+
+## Differential logging requalification
+
+Previous candidate bb7835d: root default regression PASS, Xtensa builds
+and clippy PASS, rustfmt failed in integration.rs. A real hardware run
+reached INTEGRATION_FINISHED, but the IDLab console was corrupted, so
+complete dialogue evidence remains indeterminate.
+
+- Check only example logging/lock/docs and CI formatting changes; no core
+  or adapter changes, no Espressif version upgrade.
+- Both binaries: locked tree, fmt, clippy and build. Verify no duplicate
+  Espressif generations and that root regression remains unchanged.
+- Verify explicit UART0 console, shared logger and short complete lines,
+  including all ten raw words per node, IOIN, IFCNT and acquisition identity.
+- On explicit user authorization, deliver integration.bin using IDLab with
+  the same inhibited hardware preconditions. Capture complete start-to-end
+  logs; require 19 ordered nominal records, validate both node identities
+  and report IFCNT and all diagnostic words. An incomplete capture is not
+  PASS even if INTEGRATION_FINISHED is visible.
+- If logs are interleaved or missing again, preserve both raw capture and
+  server history without guessing the cause or blindly resetting.
+  Physical transport guarantees remain BLOCKED.
