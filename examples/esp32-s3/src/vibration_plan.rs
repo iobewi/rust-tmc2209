@@ -129,7 +129,11 @@ impl Window {
 pub enum Command {
     Baseline,
     Sweep,
-    Run { node: usize, microsteps: u16, milli_rpm: i64 },
+    Run {
+        node: usize,
+        microsteps: u16,
+        milli_rpm: i64,
+    },
 }
 
 pub fn parse_command(line: &[u8], challenge: u32) -> Option<Command> {
@@ -147,10 +151,17 @@ pub fn parse_command(line: &[u8], challenge: u32) -> Option<Command> {
             let node = fields.next()?.parse::<usize>().ok()?;
             let microsteps = fields.next()?.parse::<u16>().ok()?;
             let rpm = fields.next()?.parse::<i64>().ok()?;
-            if node > 1 || !RESOLUTIONS.contains(&microsteps) || !(5..=30).contains(&rpm.unsigned_abs()) {
+            if node > 1
+                || !RESOLUTIONS.contains(&microsteps)
+                || !(5..=30).contains(&rpm.unsigned_abs())
+            {
                 return None;
             }
-            Command::Run { node, microsteps, milli_rpm: rpm * 1000 }
+            Command::Run {
+                node,
+                microsteps,
+                milli_rpm: rpm * 1000,
+            }
         }
         _ => return None,
     };

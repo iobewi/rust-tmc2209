@@ -9,11 +9,11 @@ use core::{
 };
 use esp_hal::{
     gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull},
-    rng::Rng,
     i2c::master::{Config as I2cConfig, I2c, SoftwareTimeout},
+    rng::Rng,
     time::{Duration, Instant, Rate},
-    Blocking,
     uart::{Config, Uart},
+    Blocking,
 };
 use iobewi_console::{write_record, LineBuf};
 use log::{error, info};
@@ -28,8 +28,10 @@ use rust_tmc2209::{
 
 #[path = "../vibration_plan.rs"]
 mod vibration_plan;
+use lsm6ds33::{
+    AccelerometerOutput, AccelerometerScale, GyroscopeFullScale, GyroscopeOutput, Lsm6ds33,
+};
 use vibration_plan::{Command, CommandGate, Window, SAMPLE_COUNT};
-use lsm6ds33::{AccelerometerOutput, AccelerometerScale, GyroscopeFullScale, GyroscopeOutput, Lsm6ds33};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -215,7 +217,11 @@ fn wait_for_command(console: &mut Console<'_>) -> Result<Option<Command>, Motion
     let mut discard = [0; 32];
     let mut drained = false;
     for _ in 0..32 {
-        if console.read_buffered(&mut discard).map_err(|_| MotionError::Console)? == 0 {
+        if console
+            .read_buffered(&mut discard)
+            .map_err(|_| MotionError::Console)?
+            == 0
+        {
             drained = true;
             break;
         }
@@ -225,11 +231,18 @@ fn wait_for_command(console: &mut Console<'_>) -> Result<Option<Command>, Motion
     }
     let challenge = Rng::new().random();
     let mut gate = CommandGate::new(challenge);
-    info!("COMMAND_WAIT nonce={:08x}; BASE nonce | SWEEP nonce | RUN nonce node microsteps rpm; LF", challenge);
+    info!(
+        "COMMAND_WAIT nonce={:08x}; BASE nonce | SWEEP nonce | RUN nonce node microsteps rpm; LF",
+        challenge
+    );
     for _ in 0..120_000 {
         let mut byte = [0];
         for _ in 0..32 {
-            if console.read_buffered(&mut byte).map_err(|_| MotionError::Console)? == 0 {
+            if console
+                .read_buffered(&mut byte)
+                .map_err(|_| MotionError::Console)?
+                == 0
+            {
                 break;
             }
             if let Some(command) = gate.push(byte[0]) {
@@ -286,17 +299,32 @@ fn init_imu(mut i2c: I2c<'_, Blocking>) -> I2c<'_, Blocking> {
         Lsm6ds33::new(LegacyI2c(i2c), IMU_ADDR).map_err(|(_, e)| e),
     );
     must("IMU high performance", imu.set_low_power_mode(false));
-    must("IMU accelerometer range", imu.set_accelerometer_scale(AccelerometerScale::G02));
-    must("IMU gyro range", imu.set_gyroscope_scale(GyroscopeFullScale::Dps245));
-    must("IMU accel ODR", imu.set_accelerometer_output(AccelerometerOutput::Rate416));
-    must("IMU gyro ODR", imu.set_gyroscope_output(GyroscopeOutput::Rate416));
+    must(
+        "IMU accelerometer range",
+        imu.set_accelerometer_scale(AccelerometerScale::G02),
+    );
+    must(
+        "IMU gyro range",
+        imu.set_gyroscope_scale(GyroscopeFullScale::Dps245),
+    );
+    must(
+        "IMU accel ODR",
+        imu.set_accelerometer_output(AccelerometerOutput::Rate416),
+    );
+    must(
+        "IMU gyro ODR",
+        imu.set_gyroscope_output(GyroscopeOutput::Rate416),
+    );
     // The crate exposes converted floats only; use the released bus for
     // raw coherent burst reads and explicit block-data-update configuration.
     let mut i2c = imu.release().0;
     must("IMU BDU", i2c.write(IMU_ADDR, &[0x12, 0x44]));
     let identity = must("IMU WHO_AM_I", read_imu::<1>(&mut i2c, 0x0f))[0];
     let ctrl = must("IMU readback", read_imu::<3>(&mut i2c, 0x10));
-    require("IMU settings", identity == 0x69 && ctrl == [0x60, 0x60, 0x44]);
+    require(
+        "IMU settings",
+        identity == 0x69 && ctrl == [0x60, 0x60, 0x44],
+    );
     info!("IMU_READY addr=6b WHO_AM_I=69 CTRL=60/60/44 ODR=416 accel=2g gyro=245dps");
     i2c
 }
@@ -472,7 +500,6 @@ fn check_nodes(bus: &mut Bus<EspUart<'_>>, addresses: [Address; 2], stage: usize
     }
 }
 
-
 fn finish_capture(stage: usize, result: Result<Capture, MotionError>) -> bool {
     match result {
         Ok(capture) => {
@@ -484,7 +511,10 @@ fn finish_capture(stage: usize, result: Result<Capture, MotionError>) -> bool {
             false
         }
         Err(error) => {
-            error!("FAIL sample stage={} cause={:?}; drivers inhibited", stage, error);
+            error!(
+                "FAIL sample stage={} cause={:?}; drivers inhibited",
+                stage, error
+            );
             halt();
         }
     }
@@ -527,7 +557,11 @@ impl Bench<'_> {
         let code = must("velocity", vibration_plan::velocity(microsteps, milli_rpm)).code();
         info!(
             "TRIAL stage={} node={} microsteps={} nominal_milli_rpm={} code={}",
-            stage, address.get(), microsteps, milli_rpm, code
+            stage,
+            address.get(),
+            microsteps,
+            milli_rpm,
+            code
         );
         // Stationary tuning interval with confirmed VACTUAL=0.
         // Never log or access the TMC bus with ENN low.
@@ -565,9 +599,17 @@ impl Bench<'_> {
             return false;
         }
         for index in 0..20 {
-            let trial = must("trial", vibration_plan::trial(index).ok_or(MotionError::Clock));
+            let trial = must(
+                "trial",
+                vibration_plan::trial(index).ok_or(MotionError::Clock),
+            );
             info!("REPEAT stage={} repeat={}", index + 1, trial.repeat);
-            if !self.measure(index + 1, trial.node, trial.microsteps, vibration_plan::RPM_MILLI) {
+            if !self.measure(
+                index + 1,
+                trial.node,
+                trial.microsteps,
+                vibration_plan::RPM_MILLI,
+            ) {
                 return false;
             }
         }
@@ -636,10 +678,20 @@ fn main() -> ! {
     must("initialize", bus.initialize(budget()));
     check_nodes(&mut bus, addresses, 0);
     for address in addresses {
-        configure(&mut bus, address, must("profile", vibration_plan::prepare(16)));
+        configure(
+            &mut bus,
+            address,
+            must("profile", vibration_plan::prepare(16)),
+        );
     }
     check_nodes(&mut bus, addresses, 0);
-    let mut bench = Bench { pins, console, bus, i2c, addresses };
+    let mut bench = Bench {
+        pins,
+        console,
+        bus,
+        i2c,
+        addresses,
+    };
     loop {
         bench.pins.inhibit();
         match must("command wait", wait_for_command(&mut bench.console)) {
@@ -647,9 +699,11 @@ fn main() -> ! {
                 let completed = match command {
                     Command::Baseline => bench.baseline(0),
                     Command::Sweep => bench.sweep(),
-                    Command::Run { node, microsteps, milli_rpm } => {
-                        bench.measure(1, node, microsteps, milli_rpm)
-                    }
+                    Command::Run {
+                        node,
+                        microsteps,
+                        milli_rpm,
+                    } => bench.measure(1, node, microsteps, milli_rpm),
                 };
                 bench.pins.inhibit();
                 if completed {

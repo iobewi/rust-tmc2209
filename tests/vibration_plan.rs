@@ -2,7 +2,8 @@
 mod vibration_plan;
 
 use vibration_plan::{
-    parse_command, prepare, trial, velocity, Command, CommandGate, Window, RESOLUTIONS, SAMPLE_COUNT,
+    parse_command, prepare, trial, velocity, Command, CommandGate, Window, RESOLUTIONS,
+    SAMPLE_COUNT,
 };
 
 #[test]
@@ -10,7 +11,10 @@ fn sweep_covers_every_pair_twice_and_speed_is_resolution_scaled() {
     let mut counts = [[0; 5]; 2];
     for index in 0..20 {
         let case = trial(index).unwrap();
-        let r = RESOLUTIONS.iter().position(|&x| x == case.microsteps).unwrap();
+        let r = RESOLUTIONS
+            .iter()
+            .position(|&x| x == case.microsteps)
+            .unwrap();
         counts[case.node][r] += 1;
         let config = prepare(case.microsteps).unwrap();
         assert_eq!((config.chopconf().raw() >> 24) & 15, 4 - r as u32);
@@ -46,11 +50,21 @@ fn integer_stats_remove_dc_and_detect_clipping() {
 #[test]
 fn commands_are_challenge_bound_and_limited() {
     let nonce = 0x12ab34cd;
-    assert_eq!(parse_command(b"BASE 12ab34cd", nonce), Some(Command::Baseline));
-    assert_eq!(parse_command(b"SWEEP 12ab34cd", nonce), Some(Command::Sweep));
+    assert_eq!(
+        parse_command(b"BASE 12ab34cd", nonce),
+        Some(Command::Baseline)
+    );
+    assert_eq!(
+        parse_command(b"SWEEP 12ab34cd", nonce),
+        Some(Command::Sweep)
+    );
     assert_eq!(
         parse_command(b"RUN 12ab34cd 1 256 -30", nonce),
-        Some(Command::Run { node: 1, microsteps: 256, milli_rpm: -30_000 })
+        Some(Command::Run {
+            node: 1,
+            microsteps: 256,
+            milli_rpm: -30_000
+        })
     );
     for invalid in [
         &b"RUN 12ab34ce 1 256 30"[..],
