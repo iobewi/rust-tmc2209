@@ -695,14 +695,23 @@ fn tmc18_dynamic_plan_is_fixed_and_stops_before_and_after_restart() {
     assert_eq!(config.run().code, 8);
     assert_eq!(config.hold().code, 3);
     let codes = DYNAMIC_RPM.map(|rpm| velocity(16, rpm * 1000).unwrap().code());
-    assert_eq!(codes, [0, 373, 746, 1491, 2237, 1491, 746, 373, 0, 373, 746, 0]);
+    assert_eq!(
+        codes,
+        [0, 373, 746, 1491, 2237, 1491, 746, 373, 0, 373, 746, 0]
+    );
 }
 
 #[test]
 fn tmc18_dynamic_command_is_strict_and_consumes_nonce() {
     let nonce = 0x12ab34cd;
-    assert_eq!(parse_command(b"DYNAMIC 12ab34cd 0", nonce), Some(Command::Dynamic { node: 0 }));
-    assert_eq!(parse_command(b"DYNAMIC 12ab34cd 1", nonce), Some(Command::Dynamic { node: 1 }));
+    assert_eq!(
+        parse_command(b"DYNAMIC 12ab34cd 0", nonce),
+        Some(Command::Dynamic { node: 0 })
+    );
+    assert_eq!(
+        parse_command(b"DYNAMIC 12ab34cd 1", nonce),
+        Some(Command::Dynamic { node: 1 })
+    );
     for invalid in [
         b"DYNAMIC 12ab34ce 0".as_slice(),
         b"DYNAMIC 12ab34cd 2",
@@ -715,10 +724,19 @@ fn tmc18_dynamic_command_is_strict_and_consumes_nonce() {
     }
     let mut gate = CommandGate::new(nonce);
     let mut bytes = b"DYNAMIC 12ab34cd 0\nX".iter().copied();
-    assert_eq!(gate.poll(|| Ok::<_, ()>(bytes.next())), Ok(GatePoll::TrailingInput));
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::TrailingInput)
+    );
     let mut gate = CommandGate::new(nonce);
     let mut bytes = b"DYNAMIC 12ab34cd 0\n".iter().copied();
-    assert_eq!(gate.poll(|| Ok::<_, ()>(bytes.next())), Ok(GatePoll::Ready(Command::Dynamic { node: 0 })));
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::Ready(Command::Dynamic { node: 0 }))
+    );
     let mut bytes = b"DYNAMIC 12ab34cd 0\n".iter().copied();
-    assert_eq!(gate.poll(|| Ok::<_, ()>(bytes.next())), Ok(GatePoll::Pending));
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::Pending)
+    );
 }

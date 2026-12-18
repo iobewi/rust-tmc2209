@@ -345,7 +345,9 @@ impl Window {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
     Baseline,
-    Dynamic { node: usize },
+    Dynamic {
+        node: usize,
+    },
     Session {
         node: usize,
         mode: SessionMode,

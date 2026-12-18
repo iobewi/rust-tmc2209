@@ -36,8 +36,8 @@ use lsm6ds33::{
 use session_trace::{crc32_update, Trace, TraceBuffer, TraceEvent, BLOCK_FRAMES};
 use vibration_plan::{
     AcousticProfile, Command, CommandGate, CompareOrder, GatePoll, OperatingPoint, SessionMode,
-    Window, ACOUSTIC_POINT, COMPARE_COUNT, DYNAMIC_RPM, DYNAMIC_WRITE_BUDGET_US, SAMPLE_COUNT, SESSION_HIGH_US, SESSION_PULSES,
-    SESSION_RELEASE_SAMPLE, SESSION_SWITCH_SAMPLE,
+    Window, ACOUSTIC_POINT, COMPARE_COUNT, DYNAMIC_RPM, DYNAMIC_WRITE_BUDGET_US, SAMPLE_COUNT,
+    SESSION_HIGH_US, SESSION_PULSES, SESSION_RELEASE_SAMPLE, SESSION_SWITCH_SAMPLE,
 };
 
 static SESSION_TRACE: TraceBuffer = TraceBuffer::new();
@@ -668,7 +668,9 @@ struct DynamicRecord {
 
 fn dynamic_budget(start_us: u64) -> Result<Budget, MotionError> {
     Ok(Budget {
-        deadline: start_us.checked_add(DYNAMIC_WRITE_BUDGET_US).ok_or(MotionError::Clock)?,
+        deadline: start_us
+            .checked_add(DYNAMIC_WRITE_BUDGET_US)
+            .ok_or(MotionError::Clock)?,
         stage_polls: 200_000,
         total_polls: 20_000_000,
     })
@@ -684,7 +686,7 @@ fn dynamic_write(
     start_us: u64,
 ) -> Result<(), DynamicError> {
     bus.write(address, command, dynamic_budget(start_us)?)
-    .map_err(DynamicError::Bus)
+        .map_err(DynamicError::Bus)
 }
 
 enum Measurement {
@@ -904,11 +906,13 @@ impl Bench<'_> {
         let before = must("dynamic IFCNT", self.bus.read::<Ifcnt>(address, budget())).count();
         let peer_before = must("peer IFCNT", self.bus.read::<Ifcnt>(peer, budget())).count();
         // Precompute all words while inhibited. No arbitrary serial velocity.
-        let codes = DYNAMIC_RPM.map(|rpm| {
-            must("dynamic speed", vibration_plan::velocity(16, rpm * 1000)).code()
-        });
+        let codes = DYNAMIC_RPM
+            .map(|rpm| must("dynamic speed", vibration_plan::velocity(16, rpm * 1000)).code());
         let words = codes.map(|code| {
-            must("dynamic word", Vactual::from_write(0).and_then(|v| v.with_velocity(code)))
+            must(
+                "dynamic word",
+                Vactual::from_write(0).and_then(|v| v.with_velocity(code)),
+            )
         });
         let zero = words[0];
         let mut records: [Option<DynamicRecord>; DYNAMIC_RPM.len()] =
@@ -916,7 +920,10 @@ impl Bench<'_> {
         let mut confirmed = 0u32;
         info!(
             "DYNAMIC_BEGIN node={} writes={} samples_per_step={} deadline_us={}",
-            node, DYNAMIC_RPM.len(), SAMPLE_COUNT, DYNAMIC_WRITE_BUDGET_US
+            node,
+            DYNAMIC_RPM.len(),
+            SAMPLE_COUNT,
+            DYNAMIC_WRITE_BUDGET_US
         );
         // Unlike SESSION, this one experiment deliberately uses the motor
         // UART while enabled. ENN never changes within the nominal sequence.
@@ -930,7 +937,10 @@ impl Bench<'_> {
                 dynamic_write(&mut self.bus, address, word, start_us)?;
                 confirmed += 1;
                 let confirmed_us = now_us();
-                if confirmed_us.checked_sub(start_us).is_none_or(|elapsed| elapsed > DYNAMIC_WRITE_BUDGET_US) {
+                if confirmed_us
+                    .checked_sub(start_us)
+                    .is_none_or(|elapsed| elapsed > DYNAMIC_WRITE_BUDGET_US)
+                {
                     return Err(MotionError::Clock.into());
                 }
                 check_abort(&mut self.console)?;
@@ -943,16 +953,31 @@ impl Bench<'_> {
                 // Confirm ENN is still low using the driver's own input
                 // observation. Keep TSTEP as a raw sequencer indication.
                 check_abort(&mut self.console)?;
-                let ioin = self.bus.read::<Ioin>(address, dynamic_budget(now_us())?).map_err(DynamicError::Bus)?;
-                if ioin.enn() != 0 || ioin.step() != 0 || ioin.dir() != 0 || ioin.version() != 0x21
-                    || ioin.spread_en() != 0 || (ioin.ms1() | (ioin.ms2() << 1)) != u32::from(address.get()) {
+                let ioin = self
+                    .bus
+                    .read::<Ioin>(address, dynamic_budget(now_us())?)
+                    .map_err(DynamicError::Bus)?;
+                if ioin.enn() != 0
+                    || ioin.step() != 0
+                    || ioin.dir() != 0
+                    || ioin.version() != 0x21
+                    || ioin.spread_en() != 0
+                    || (ioin.ms1() | (ioin.ms2() << 1)) != u32::from(address.get())
+                {
                     return Err(MotionError::PinState.into());
                 }
                 check_abort(&mut self.console)?;
-                let tstep = self.bus.read::<Tstep>(address, dynamic_budget(now_us())?).map_err(DynamicError::Bus)?;
+                let tstep = self
+                    .bus
+                    .read::<Tstep>(address, dynamic_budget(now_us())?)
+                    .map_err(DynamicError::Bus)?;
                 check_abort(&mut self.console)?;
                 *record = Some(DynamicRecord {
-                    start_us, confirmed_us, capture, ioin: ioin.raw(), tstep: tstep.raw(),
+                    start_us,
+                    confirmed_us,
+                    capture,
+                    ioin: ioin.raw(),
+                    tstep: tstep.raw(),
                 });
             }
             check_abort(&mut self.console)?;
@@ -964,7 +989,10 @@ impl Bench<'_> {
         let completed = match result {
             Ok(()) => true,
             Err(DynamicError::Bus(error)) => {
-                error!("FAIL dynamic bus node={} confirmed={} cause={:?}; drivers inhibited", node, confirmed, error);
+                error!(
+                    "FAIL dynamic bus node={} confirmed={} cause={:?}; drivers inhibited",
+                    node, confirmed, error
+                );
                 halt();
             }
             Err(DynamicError::Motion(error)) => {
@@ -974,9 +1002,15 @@ impl Bench<'_> {
                     error!("FAIL dynamic state; drivers inhibited");
                     halt();
                 }
-                must("dynamic cleanup zero", dynamic_write(&mut self.bus, address, zero, now_us()));
+                must(
+                    "dynamic cleanup zero",
+                    dynamic_write(&mut self.bus, address, zero, now_us()),
+                );
                 confirmed += 1;
-                info!("DYNAMIC_CLEANUP node={} code=0 confirmed; drivers inhibited", node);
+                info!(
+                    "DYNAMIC_CLEANUP node={} code=0 confirmed; drivers inhibited",
+                    node
+                );
                 match error {
                     MotionError::Abort => {
                         info!("STOPPED stage=1; drivers inhibited");
@@ -991,8 +1025,14 @@ impl Bench<'_> {
         };
         let after = must("dynamic IFCNT", self.bus.read::<Ifcnt>(address, budget())).count();
         let peer_after = must("peer IFCNT", self.bus.read::<Ifcnt>(peer, budget())).count();
-        info!("DYNAMIC_IFCNT node={} target={}->{} peer={}->{} confirmed={}", node, before, after, peer_before, peer_after, confirmed);
-        require("dynamic write isolation", (after.wrapping_sub(before) & 0xff) == confirmed && peer_before == peer_after);
+        info!(
+            "DYNAMIC_IFCNT node={} target={}->{} peer={}->{} confirmed={}",
+            node, before, after, peer_before, peer_after, confirmed
+        );
+        require(
+            "dynamic write isolation",
+            (after.wrapping_sub(before) & 0xff) == confirmed && peer_before == peer_after,
+        );
         check_nodes(&mut self.bus, self.addresses, 2);
         if completed {
             require("dynamic writes", confirmed == DYNAMIC_RPM.len() as u32);
@@ -1004,7 +1044,10 @@ impl Bench<'_> {
                 );
                 report(index + 1, record.capture);
             }
-            info!("DYNAMIC_DONE node={} writes={} final_code=0; drivers inhibited", node, confirmed);
+            info!(
+                "DYNAMIC_DONE node={} writes={} final_code=0; drivers inhibited",
+                node, confirmed
+            );
         }
         completed
     }
