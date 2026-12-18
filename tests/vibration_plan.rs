@@ -555,7 +555,8 @@ fn tmc18_session_commands_are_strict_and_one_shot() {
 #[test]
 fn tmc18_session_profile_and_ramp_are_fixed() {
     use vibration_plan::{
-        prepare_session, session_period_us, SESSION_HIGH_US, SESSION_PULSES, SESSION_RELEASE_SAMPLE, SESSION_SWITCH_SAMPLE,
+        prepare_session, session_period_us, SESSION_HIGH_US, SESSION_PULSES,
+        SESSION_RELEASE_SAMPLE, SESSION_SWITCH_SAMPLE,
     };
 
     let profile = prepare_session().unwrap();
@@ -567,7 +568,10 @@ fn tmc18_session_profile_and_ramp_are_fixed() {
     assert_eq!(SESSION_PULSES, 803);
     assert_eq!(SESSION_RELEASE_SAMPLE, SAMPLE_COUNT / 4);
     assert_eq!(SESSION_SWITCH_SAMPLE, 3 * SAMPLE_COUNT / 4);
-    assert_eq!(SESSION_SWITCH_SAMPLE - SESSION_RELEASE_SAMPLE, SAMPLE_COUNT / 2);
+    assert_eq!(
+        SESSION_SWITCH_SAMPLE - SESSION_RELEASE_SAMPLE,
+        SAMPLE_COUNT / 2
+    );
     assert_eq!(session_period_us(0), 3750);
     assert_eq!(session_period_us(128), 1875);
     assert_eq!(session_period_us(SESSION_PULSES), 3750);
@@ -626,7 +630,9 @@ fn tmc18_trace_preserves_all_frames_and_event_brackets() {
     }
     assert_eq!(data, expected);
     assert_eq!(data.len(), SAMPLE_COUNT as usize * FRAME_BYTES);
-    let streamed = data.chunks(BLOCK_FRAMES as usize * FRAME_BYTES).fold(!0, crc32_update);
+    let streamed = data
+        .chunks(BLOCK_FRAMES as usize * FRAME_BYTES)
+        .fold(!0, crc32_update);
     assert_eq!(streamed, crc32_update(!0, &expected));
     assert_eq!(!crc32_update(!0, b"123456789"), 0xcbf4_3926);
     drop(trace);
@@ -635,7 +641,10 @@ fn tmc18_trace_preserves_all_frames_and_event_brackets() {
     assert!(!next.complete());
     assert!(next.frame(0).is_none());
     assert!(next.push(1, [0; 6]));
-    assert_eq!(next.frame(0).unwrap(), [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(
+        next.frame(0).unwrap(),
+        [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    );
 }
 
 #[test]

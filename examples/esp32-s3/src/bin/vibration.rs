@@ -515,9 +515,15 @@ fn report_trace(trace: &Trace<'_>, node: usize, mode: SessionMode) {
         let count = BLOCK_FRAMES.min(trace.count() - start);
         let mut block_crc = !0;
         let mut line = LineBuf::<256>::new();
-        must("trace header", write!(line, "TRACE_BLOCK start={} count={} data=", start, count));
+        must(
+            "trace header",
+            write!(line, "TRACE_BLOCK start={} count={} data=", start, count),
+        );
         for index in start..start + count {
-            let frame = must("trace frame", trace.frame(index).ok_or(MotionError::SampleTiming));
+            let frame = must(
+                "trace frame",
+                trace.frame(index).ok_or(MotionError::SampleTiming),
+            );
             block_crc = crc32_update(block_crc, &frame);
             total_crc = crc32_update(total_crc, &frame);
             for byte in frame {
@@ -796,7 +802,9 @@ impl Bench<'_> {
         );
         let mut trace = must(
             "session trace lease",
-            SESSION_TRACE.begin(now_us()).ok_or(MotionError::SampleTiming),
+            SESSION_TRACE
+                .begin(now_us())
+                .ok_or(MotionError::SampleTiming),
         );
         // Both cases have exactly the same pulse and sampling plan. No
         // configuration, logging or UART motor traffic while enabled.

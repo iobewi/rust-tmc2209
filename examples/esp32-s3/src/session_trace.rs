@@ -82,7 +82,10 @@ impl Trace<'_> {
             || self.events[slot].is_some()
             || self.last_us.is_none_or(|last| event.before_us < last)
             || event.after_us < event.before_us
-            || event.after_us.checked_sub(self.origin_us).is_none_or(|t| t > u64::from(u32::MAX))
+            || event
+                .after_us
+                .checked_sub(self.origin_us)
+                .is_none_or(|t| t > u64::from(u32::MAX))
         {
             return false;
         }
@@ -91,7 +94,9 @@ impl Trace<'_> {
     }
 
     pub fn push(&mut self, stamp_us: u64, values: [i16; 6]) -> bool {
-        let Some(delta) = stamp_us.checked_sub(self.origin_us).and_then(|d| u32::try_from(d).ok())
+        let Some(delta) = stamp_us
+            .checked_sub(self.origin_us)
+            .and_then(|d| u32::try_from(d).ok())
         else {
             return false;
         };
@@ -108,7 +113,7 @@ impl Trace<'_> {
         }
         let mut frame = [0; FRAME_BYTES];
         frame[..4].copy_from_slice(&delta.to_le_bytes());
-        for (pair, value) in frame[4..].chunks_exact_mut(2).zip(values) {
+        for (pair, value) in frame[4..].as_chunks_mut::<2>().0.iter_mut().zip(values) {
             pair.copy_from_slice(&value.to_le_bytes());
         }
         let base = self.count as usize * WORDS;
@@ -130,8 +135,12 @@ impl Trace<'_> {
         }
         let base = index as usize * WORDS;
         let mut frame = [0; FRAME_BYTES];
-        for (offset, chunk) in frame.chunks_exact_mut(4).enumerate() {
-            chunk.copy_from_slice(&self.buffer.words[base + offset].load(Ordering::Relaxed).to_le_bytes());
+        for (offset, chunk) in frame.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            chunk.copy_from_slice(
+                &self.buffer.words[base + offset]
+                    .load(Ordering::Relaxed)
+                    .to_le_bytes(),
+            );
         }
         Some(frame)
     }
