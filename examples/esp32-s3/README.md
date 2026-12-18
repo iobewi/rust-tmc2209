@@ -248,8 +248,12 @@ Same vibration binary, explicit one-shot command
 300 mA requested StealthChop2 STEP/DIR profile, 1/16 interpolated, two
 803-pulse forward legs and identical symmetric period ramps (5–10 rpm
 nominal). Only the intermediate ENN state differs. The IMU window spans
-the re-enable at sample index 512 in release mode; in hold mode ENN
-remains low throughout the pause. The initial enable and final disable
+both pause interventions: release before index 256 and re-enable before
+index 768; hold keeps ENN low and records identical no-op time markers.
+All 1024 raw six-axis samples and their read-completion timestamps are
+exported with CRC-32 in 256 compact blocks only after both drivers are
+inhibited. No trace export on error/STOP. The 416 Hz sensor can miss short
+transients. The initial enable and final disable
 are common to both. No continuous enable between commands. This is
 not an absolute-position measurement or a guarantee of no lost steps.
 See [TMC-18](../../qualification/TMC-18.md) for individual supervised

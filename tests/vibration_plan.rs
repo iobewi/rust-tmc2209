@@ -1,3 +1,5 @@
+#[path = "../examples/esp32-s3/src/session_trace.rs"]
+mod session_trace;
 #[path = "../examples/esp32-s3/src/vibration_plan.rs"]
 mod vibration_plan;
 
@@ -553,7 +555,7 @@ fn tmc18_session_commands_are_strict_and_one_shot() {
 #[test]
 fn tmc18_session_profile_and_ramp_are_fixed() {
     use vibration_plan::{
-        prepare_session, session_period_us, SESSION_HIGH_US, SESSION_PULSES, SESSION_SWITCH_SAMPLE,
+        prepare_session, session_period_us, SESSION_HIGH_US, SESSION_PULSES, SESSION_RELEASE_SAMPLE, SESSION_SWITCH_SAMPLE,
     };
 
     let profile = prepare_session().unwrap();
@@ -563,7 +565,9 @@ fn tmc18_session_profile_and_ramp_are_fixed() {
     assert_eq!(profile.run().code, 8);
     assert_eq!(profile.hold().code, 3);
     assert_eq!(SESSION_PULSES, 803);
-    assert_eq!(SESSION_SWITCH_SAMPLE, SAMPLE_COUNT / 2);
+    assert_eq!(SESSION_RELEASE_SAMPLE, SAMPLE_COUNT / 4);
+    assert_eq!(SESSION_SWITCH_SAMPLE, 3 * SAMPLE_COUNT / 4);
+    assert_eq!(SESSION_SWITCH_SAMPLE - SESSION_RELEASE_SAMPLE, SAMPLE_COUNT / 2);
     assert_eq!(session_period_us(0), 3750);
     assert_eq!(session_period_us(128), 1875);
     assert_eq!(session_period_us(SESSION_PULSES), 3750);
@@ -576,4 +580,95 @@ fn tmc18_session_profile_and_ramp_are_fixed() {
             assert!(period >= session_period_us(index + 1));
         }
     }
+}
+
+#[test]
+fn tmc18_trace_preserves_all_frames_and_event_brackets() {
+    use session_trace::{crc32_update, TraceBuffer, TraceEvent, BLOCK_FRAMES, FRAME_BYTES};
+    use vibration_plan::{SESSION_RELEASE_SAMPLE, SESSION_SWITCH_SAMPLE};
+
+    let buffer = TraceBuffer::new();
+    let origin = 9_000_000_000;
+    let mut trace = buffer.begin(origin).unwrap();
+    assert!(buffer.begin(origin).is_none());
+    assert_eq!(trace.origin_us(), origin);
+    assert_eq!(trace.count(), 0);
+    assert!(trace.frame(0).is_none());
+    let mut expected = Vec::new();
+    for index in 0..SAMPLE_COUNT {
+        let stamp = origin + u64::from(index) * 2_404 + 10;
+        if index == SESSION_RELEASE_SAMPLE || index == SESSION_SWITCH_SAMPLE {
+            assert!(trace.record_event(TraceEvent {
+                index,
+                before_us: stamp - 100,
+                after_us: stamp - 90,
+                enn_before: index == SESSION_SWITCH_SAMPLE,
+                enn_after: index == SESSION_RELEASE_SAMPLE,
+            }));
+        }
+        let values = [i16::MIN, -1, 0, 1, index as i16, i16::MAX];
+        assert!(trace.push(stamp, values));
+        expected.extend_from_slice(&(stamp as u32).wrapping_sub(origin as u32).to_le_bytes());
+        for value in values {
+            expected.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    assert!(trace.complete());
+    assert_eq!(trace.count(), SAMPLE_COUNT);
+    assert!(trace.frame(SAMPLE_COUNT).is_none());
+    assert!(!trace.push(origin + 9_000_000, [0; 6]));
+    let events = trace.events();
+    assert_eq!(events[0].unwrap().index, SESSION_RELEASE_SAMPLE);
+    assert_eq!(events[1].unwrap().index, SESSION_SWITCH_SAMPLE);
+    let mut data = Vec::new();
+    for index in 0..SAMPLE_COUNT {
+        data.extend_from_slice(&trace.frame(index).unwrap());
+    }
+    assert_eq!(data, expected);
+    assert_eq!(data.len(), SAMPLE_COUNT as usize * FRAME_BYTES);
+    let streamed = data.chunks(BLOCK_FRAMES as usize * FRAME_BYTES).fold(!0, crc32_update);
+    assert_eq!(streamed, crc32_update(!0, &expected));
+    assert_eq!(!crc32_update(!0, b"123456789"), 0xcbf4_3926);
+    drop(trace);
+    // Previous session bytes cannot be read from a new incomplete lease.
+    let mut next = buffer.begin(0).unwrap();
+    assert!(!next.complete());
+    assert!(next.frame(0).is_none());
+    assert!(next.push(1, [0; 6]));
+    assert_eq!(next.frame(0).unwrap(), [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+}
+
+#[test]
+fn tmc18_trace_rejects_bad_time_and_missing_or_duplicate_markers() {
+    use session_trace::{TraceBuffer, TraceEvent};
+    use vibration_plan::SESSION_RELEASE_SAMPLE;
+
+    let buffer = TraceBuffer::new();
+    let mut trace = buffer.begin(100).unwrap();
+    assert!(!trace.push(99, [0; 6]));
+    assert!(!trace.push(100 + u64::from(u32::MAX) + 1, [0; 6]));
+    assert!(trace.push(100, [0; 6]));
+    assert!(!trace.push(100, [0; 6]));
+    for index in 1..SESSION_RELEASE_SAMPLE {
+        assert!(trace.push(100 + u64::from(index) * 2_400, [0; 6]));
+    }
+    let stamp = 100 + u64::from(SESSION_RELEASE_SAMPLE) * 2_400;
+    assert!(!trace.push(stamp, [0; 6]));
+    let mut event = TraceEvent {
+        index: SESSION_RELEASE_SAMPLE,
+        before_us: stamp - 100,
+        after_us: stamp - 110,
+        enn_before: false,
+        enn_after: false,
+    };
+    assert!(!trace.record_event(event));
+    event.before_us = stamp - 2_401;
+    assert!(!trace.record_event(event));
+    event.before_us = stamp - 100;
+    event.after_us = stamp + 1;
+    assert!(trace.record_event(event));
+    assert!(!trace.record_event(event));
+    assert!(!trace.push(stamp, [0; 6]));
+    assert!(trace.push(stamp + 2, [0; 6]));
+    assert!(!trace.complete());
 }

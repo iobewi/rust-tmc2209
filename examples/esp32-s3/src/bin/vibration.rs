@@ -26,16 +26,21 @@ use rust_tmc2209::{
     transport::{Echo, Timing, Transport},
 };
 
+#[path = "../session_trace.rs"]
+mod session_trace;
 #[path = "../vibration_plan.rs"]
 mod vibration_plan;
 use lsm6ds33::{
     AccelerometerOutput, AccelerometerScale, GyroscopeFullScale, GyroscopeOutput, Lsm6ds33,
 };
+use session_trace::{crc32_update, Trace, TraceBuffer, TraceEvent, BLOCK_FRAMES};
 use vibration_plan::{
     AcousticProfile, Command, CommandGate, CompareOrder, GatePoll, OperatingPoint, SessionMode,
     Window, ACOUSTIC_POINT, COMPARE_COUNT, SAMPLE_COUNT, SESSION_HIGH_US, SESSION_PULSES,
-    SESSION_SWITCH_SAMPLE,
+    SESSION_RELEASE_SAMPLE, SESSION_SWITCH_SAMPLE,
 };
+
+static SESSION_TRACE: TraceBuffer = TraceBuffer::new();
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -380,14 +385,14 @@ fn capture(
     console: &mut Console<'_>,
     count: u32,
 ) -> Result<Capture, MotionError> {
-    capture_with_hook(i2c, console, count, |_| {})
+    capture_inner(i2c, console, count, None)
 }
 
-fn capture_with_hook(
+fn capture_inner(
     i2c: &mut I2c<'_, Blocking>,
     console: &mut Console<'_>,
     count: u32,
-    mut before_sample: impl FnMut(u32),
+    mut session: Option<(&mut Trace<'_>, &mut MotorPins<'_>, SessionMode)>,
 ) -> Result<Capture, MotionError> {
     // Drop any pending pre-window pair, then consume data-ready pairs only.
     let _ = sample(i2c, console)?;
@@ -398,7 +403,30 @@ fn capture_with_hook(
     let mut max_gap = 0;
     for index in 0..count {
         check_abort(console)?;
-        before_sample(index);
+        if let Some((trace, motor, mode)) = session.as_mut() {
+            if index == SESSION_RELEASE_SAMPLE || index == SESSION_SWITCH_SAMPLE {
+                let releasing = index == SESSION_RELEASE_SAMPLE;
+                let release_mode = *mode == SessionMode::Release;
+                let before_us = now_us();
+                if release_mode {
+                    if releasing {
+                        motor.enn.set_high();
+                    } else {
+                        motor.enn.set_low();
+                    }
+                }
+                let after_us = now_us();
+                if !trace.record_event(TraceEvent {
+                    index,
+                    before_us,
+                    after_us,
+                    enn_before: release_mode && !releasing,
+                    enn_after: release_mode && releasing,
+                }) {
+                    return Err(MotionError::SampleTiming);
+                }
+            }
+        }
         let (values, time) = sample(i2c, console)?;
         if index == 0 {
             first = time;
@@ -413,6 +441,11 @@ fn capture_with_hook(
         previous = time;
         if !window.push(values) {
             return Err(MotionError::Clipping);
+        }
+        if let Some((trace, _, _)) = session.as_mut() {
+            if !trace.push(time, values) {
+                return Err(MotionError::SampleTiming);
+            }
         }
     }
     Ok(Capture {
@@ -454,6 +487,47 @@ fn report(stage: usize, capture: Capture) {
             }
         }
     }
+}
+
+// Called only after both drivers have been inhibited and checked.
+// Each record fits in LineBuf<256>; hex encodes four 16-byte frames.
+fn report_trace(trace: &Trace<'_>, node: usize, mode: SessionMode) {
+    require("complete session trace", trace.complete());
+    info!(
+        "TRACE_BEGIN v=1 node={} mode={:?} count={} origin_us={} odr=416",
+        node,
+        mode,
+        trace.count(),
+        trace.origin_us()
+    );
+    for event in trace.events().into_iter().flatten() {
+        info!(
+            "TRACE_EVENT index={} before_us={} after_us={} enn_before={} enn_after={}",
+            event.index,
+            event.before_us,
+            event.after_us,
+            u8::from(event.enn_before),
+            u8::from(event.enn_after)
+        );
+    }
+    let mut total_crc = !0;
+    for start in (0..trace.count()).step_by(BLOCK_FRAMES as usize) {
+        let count = BLOCK_FRAMES.min(trace.count() - start);
+        let mut block_crc = !0;
+        let mut line = LineBuf::<256>::new();
+        must("trace header", write!(line, "TRACE_BLOCK start={} count={} data=", start, count));
+        for index in start..start + count {
+            let frame = must("trace frame", trace.frame(index).ok_or(MotionError::SampleTiming));
+            block_crc = crc32_update(block_crc, &frame);
+            total_crc = crc32_update(total_crc, &frame);
+            for byte in frame {
+                must("trace hex", write!(line, "{:02x}", byte));
+            }
+        }
+        must("trace CRC", write!(line, " crc32={:08x}", !block_crc));
+        write_line(line);
+    }
+    info!("TRACE_END count={} crc32={:08x}", trace.count(), !total_crc);
 }
 
 fn configure(bus: &mut Bus<EspUart<'_>>, address: Address, profile: PreparedConfig) {
@@ -717,8 +791,12 @@ impl Bench<'_> {
         );
         check_nodes(&mut self.bus, self.addresses, 1);
         info!(
-            "SESSION_BEGIN node={} mode={:?} pulses_per_leg={} switch_sample={}",
-            node, mode, SESSION_PULSES, SESSION_SWITCH_SAMPLE
+            "SESSION_BEGIN node={} mode={:?} pulses_per_leg={} release_sample={} switch_sample={}",
+            node, mode, SESSION_PULSES, SESSION_RELEASE_SAMPLE, SESSION_SWITCH_SAMPLE
+        );
+        let mut trace = must(
+            "session trace lease",
+            SESSION_TRACE.begin(now_us()).ok_or(MotionError::SampleTiming),
         );
         // Both cases have exactly the same pulse and sampling plan. No
         // configuration, logging or UART motor traffic while enabled.
@@ -730,15 +808,12 @@ impl Bench<'_> {
             // Let the interpolator settle before the pause intervention.
             wait_interruptible(&mut self.console, 500)?;
             let motor = self.pins.motor(node);
-            if mode == SessionMode::Release {
-                motor.enn.set_high();
-            }
-            let capture =
-                capture_with_hook(&mut self.i2c, &mut self.console, SAMPLE_COUNT, |index| {
-                    if index == SESSION_SWITCH_SAMPLE && mode == SessionMode::Release {
-                        motor.enn.set_low();
-                    }
-                })?;
+            let capture = capture_inner(
+                &mut self.i2c,
+                &mut self.console,
+                SAMPLE_COUNT,
+                Some((&mut trace, &mut *motor, mode)),
+            )?;
             wait_interruptible(&mut self.console, 200)?;
             session_leg(motor, &mut self.console)?;
             wait_interruptible(&mut self.console, 500)?;
@@ -749,6 +824,7 @@ impl Bench<'_> {
         let completed = finish_capture(2, result);
         check_nodes(&mut self.bus, self.addresses, 3);
         if completed {
+            report_trace(&trace, node, mode);
             info!(
                 "SESSION_DONE node={} mode={:?} legs=2 pulses={} drivers inhibited",
                 node,

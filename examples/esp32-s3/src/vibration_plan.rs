@@ -18,7 +18,10 @@ pub const COMPARE_COUNT: usize = 24;
 // Non-integral electrical cycle: the rotor stops at an arbitrary microstep.
 pub const SESSION_PULSES: u32 = 803;
 pub const SESSION_HIGH_US: u32 = 5;
-pub const SESSION_SWITCH_SAMPLE: u32 = SAMPLE_COUNT / 2;
+// Keep 512 sample intervals between interventions, with 256 samples
+// before release and 256 from re-enable onward.
+pub const SESSION_RELEASE_SAMPLE: u32 = SAMPLE_COUNT / 4;
+pub const SESSION_SWITCH_SAMPLE: u32 = 3 * SAMPLE_COUNT / 4;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum SessionMode {
