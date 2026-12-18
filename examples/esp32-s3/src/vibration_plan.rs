@@ -15,6 +15,21 @@ pub const RPM_MILLI: i64 = 30_000;
 pub const MAX_SAMPLE_COUNT: u32 = 6_000;
 pub const COMPARE_COUNT: usize = 24;
 
+// Fixed positive-speed plateaus, including a stationary hold and restart.
+// Deliberate discrete updates, not a continuous acceleration ramp.
+pub const DYNAMIC_RPM: [i64; 12] = [0, 5, 10, 20, 30, 20, 10, 5, 0, 5, 10, 0];
+pub const DYNAMIC_WRITE_BUDGET_US: u64 = 200_000;
+
+pub fn prepare_dynamic() -> Result<PreparedConfig, ConfigError> {
+    prepare_point(
+        16,
+        OperatingPoint {
+            regulation: Regulation::Stealth,
+            current: RunCurrent::Ma300,
+        },
+    )
+}
+
 // Non-integral electrical cycle: the rotor stops at an arbitrary microstep.
 pub const SESSION_PULSES: u32 = 803;
 pub const SESSION_HIGH_US: u32 = 5;
@@ -330,6 +345,7 @@ impl Window {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
     Baseline,
+    Dynamic { node: usize },
     Session {
         node: usize,
         mode: SessionMode,
@@ -371,6 +387,14 @@ pub fn parse_command(line: &[u8], challenge: u32) -> Option<Command> {
     let command = match action {
         "BASE" => Command::Baseline,
         "SWEEP" => Command::Sweep,
+        "DYNAMIC" => {
+            let node = match fields.next()? {
+                "0" => 0,
+                "1" => 1,
+                _ => return None,
+            };
+            Command::Dynamic { node }
+        }
         "SESSION" => {
             let node = match fields.next()? {
                 "0" => 0,

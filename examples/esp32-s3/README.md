@@ -258,3 +258,17 @@ are common to both. No continuous enable between commands. This is
 not an absolute-position measurement or a guarantee of no lost steps.
 See [TMC-18](../../qualification/TMC-18.md) for individual supervised
 commands, STOP, and the independent assessment.
+
+### TMC-18B — Dynamic VACTUAL plateaus
+
+`DYNAMIC <nonce> <0|1>` exercises the sequence 0, 5, 10, 20, 30, 20,
+10, 5, 0, 5, 10, 0 rpm at 1/16, StealthChop2 and requested 300 mA.
+The selected driver stays enabled, including the stationary plateau,
+until final zero and inhibition. Each step uses one verified velocity
+write, a 1024-sample IMU capture and live IOIN/TSTEP reads. The other
+driver remains inhibited. No console output while enabled. The write
+and live reads have a 200 ms software budget per bus operation; STOP
+is checked between blocking calls and during capture. This is not a
+guaranteed physical stop latency. On failure inhibit before reporting;
+never replay an uncertain write. Local supervision and independent cutoff
+are mandatory. See [TMC-18](../../qualification/TMC-18.md).

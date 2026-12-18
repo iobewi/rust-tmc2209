@@ -18,11 +18,11 @@ use esp_hal::{
 use iobewi_console::{write_record, LineBuf};
 use log::{error, info};
 use rust_tmc2209::{
-    adapter::esp::{Bounds, EspUart},
+    adapter::esp::{Bounds, EspError, EspUart},
     address::Address,
-    bus::{Budget, Bus, State},
+    bus::{Budget, Bus, BusError, State},
     config::PreparedConfig,
-    registers::{Chopconf, Gconf, Ifcnt, Pwmconf, Vactual},
+    registers::{Chopconf, Gconf, Ifcnt, Ioin, Pwmconf, Tstep, Vactual},
     transport::{Echo, Timing, Transport},
 };
 
@@ -36,7 +36,7 @@ use lsm6ds33::{
 use session_trace::{crc32_update, Trace, TraceBuffer, TraceEvent, BLOCK_FRAMES};
 use vibration_plan::{
     AcousticProfile, Command, CommandGate, CompareOrder, GatePoll, OperatingPoint, SessionMode,
-    Window, ACOUSTIC_POINT, COMPARE_COUNT, SAMPLE_COUNT, SESSION_HIGH_US, SESSION_PULSES,
+    Window, ACOUSTIC_POINT, COMPARE_COUNT, DYNAMIC_RPM, DYNAMIC_WRITE_BUDGET_US, SAMPLE_COUNT, SESSION_HIGH_US, SESSION_PULSES,
     SESSION_RELEASE_SAMPLE, SESSION_SWITCH_SAMPLE,
 };
 
@@ -46,7 +46,7 @@ esp_bootloader_esp_idf::esp_app_desc!();
 
 const _: () = assert!(iobewi_console::PRIMARY.same(iobewi_console::ConsoleBackend::Uart(0)));
 
-// Hypotheses for this inhibited bench only. NOT measured/qualified bounds.
+// Hypotheses for this experimental bench only. NOT measured/qualified bounds.
 const BOUNDS: Bounds = Bounds {
     timing: Timing {
         bit: 60,
@@ -182,6 +182,7 @@ enum MotionError {
     Imu,
     SampleTiming,
     Clipping,
+    PinState,
     Console,
 }
 
@@ -343,6 +344,7 @@ fn init_imu(mut i2c: I2c<'_, Blocking>) -> I2c<'_, Blocking> {
 }
 
 struct Capture {
+    first_us: u64,
     window: Window,
     duration_us: u64,
     min_gap_us: u64,
@@ -449,6 +451,7 @@ fn capture_inner(
         }
     }
     Ok(Capture {
+        first_us: first,
         window,
         duration_us: previous.checked_sub(first).ok_or(MotionError::Clock)?,
         min_gap_us: min_gap,
@@ -641,6 +644,47 @@ fn write_velocity(bus: &mut Bus<EspUart<'_>>, address: Address, code: i32) {
     let command = must("velocity encoding", initial.with_velocity(code));
     must("VACTUAL write", bus.write(address, command, budget()));
     info!("VELOCITY node={} code={} confirmed", address.get(), code);
+}
+
+#[derive(Debug)]
+enum DynamicError {
+    Motion(MotionError),
+    Bus(BusError<EspError>),
+}
+
+impl From<MotionError> for DynamicError {
+    fn from(error: MotionError) -> Self {
+        Self::Motion(error)
+    }
+}
+
+struct DynamicRecord {
+    start_us: u64,
+    confirmed_us: u64,
+    capture: Capture,
+    ioin: u32,
+    tstep: u32,
+}
+
+fn dynamic_budget(start_us: u64) -> Result<Budget, MotionError> {
+    Ok(Budget {
+        deadline: start_us.checked_add(DYNAMIC_WRITE_BUDGET_US).ok_or(MotionError::Clock)?,
+        stage_polls: 200_000,
+        total_polls: 20_000_000,
+    })
+}
+
+// No logging, panicking or retrying inside the energized path. The whole
+// verified transaction has one cumulative absolute deadline/poll budget.
+// STOP is polled before/after this blocking operation, not within it.
+fn dynamic_write(
+    bus: &mut Bus<EspUart<'_>>,
+    address: Address,
+    command: Vactual,
+    start_us: u64,
+) -> Result<(), DynamicError> {
+    bus.write(address, command, dynamic_budget(start_us)?)
+    .map_err(DynamicError::Bus)
 }
 
 enum Measurement {
@@ -843,6 +887,128 @@ impl Bench<'_> {
         completed
     }
 
+    fn dynamic(&mut self, node: usize) -> bool {
+        self.pins.inhibit();
+        if let Err(error) = check_abort(&mut self.console) {
+            return finish_capture(1, Err(error));
+        }
+        check_nodes(&mut self.bus, self.addresses, 0);
+        let address = self.addresses[node];
+        let peer = self.addresses[1 - node];
+        configure(
+            &mut self.bus,
+            address,
+            must("dynamic profile", vibration_plan::prepare_dynamic()),
+        );
+        check_nodes(&mut self.bus, self.addresses, 1);
+        let before = must("dynamic IFCNT", self.bus.read::<Ifcnt>(address, budget())).count();
+        let peer_before = must("peer IFCNT", self.bus.read::<Ifcnt>(peer, budget())).count();
+        // Precompute all words while inhibited. No arbitrary serial velocity.
+        let codes = DYNAMIC_RPM.map(|rpm| {
+            must("dynamic speed", vibration_plan::velocity(16, rpm * 1000)).code()
+        });
+        let words = codes.map(|code| {
+            must("dynamic word", Vactual::from_write(0).and_then(|v| v.with_velocity(code)))
+        });
+        let zero = words[0];
+        let mut records: [Option<DynamicRecord>; DYNAMIC_RPM.len()] =
+            core::array::from_fn(|_| None);
+        let mut confirmed = 0u32;
+        info!(
+            "DYNAMIC_BEGIN node={} writes={} samples_per_step={} deadline_us={}",
+            node, DYNAMIC_RPM.len(), SAMPLE_COUNT, DYNAMIC_WRITE_BUDGET_US
+        );
+        // Unlike SESSION, this one experiment deliberately uses the motor
+        // UART while enabled. ENN never changes within the nominal sequence.
+        let result: Result<(), DynamicError> = (|| {
+            check_abort(&mut self.console)?;
+            self.pins.enable(node);
+            wait_interruptible(&mut self.console, 500)?;
+            for (record, word) in records.iter_mut().zip(words) {
+                check_abort(&mut self.console)?;
+                let start_us = now_us();
+                dynamic_write(&mut self.bus, address, word, start_us)?;
+                confirmed += 1;
+                let confirmed_us = now_us();
+                if confirmed_us.checked_sub(start_us).is_none_or(|elapsed| elapsed > DYNAMIC_WRITE_BUDGET_US) {
+                    return Err(MotionError::Clock.into());
+                }
+                check_abort(&mut self.console)?;
+                // Sampling is not concurrent with the verified bus write.
+                // Discard pending data, then report a strictly timed window.
+                let capture = capture(&mut self.i2c, &mut self.console, SAMPLE_COUNT)?;
+                if capture.first_us < confirmed_us {
+                    return Err(MotionError::Clock.into());
+                }
+                // Confirm ENN is still low using the driver's own input
+                // observation. Keep TSTEP as a raw sequencer indication.
+                check_abort(&mut self.console)?;
+                let ioin = self.bus.read::<Ioin>(address, dynamic_budget(now_us())?).map_err(DynamicError::Bus)?;
+                if ioin.enn() != 0 || ioin.step() != 0 || ioin.dir() != 0 || ioin.version() != 0x21
+                    || ioin.spread_en() != 0 || (ioin.ms1() | (ioin.ms2() << 1)) != u32::from(address.get()) {
+                    return Err(MotionError::PinState.into());
+                }
+                check_abort(&mut self.console)?;
+                let tstep = self.bus.read::<Tstep>(address, dynamic_budget(now_us())?).map_err(DynamicError::Bus)?;
+                check_abort(&mut self.console)?;
+                *record = Some(DynamicRecord {
+                    start_us, confirmed_us, capture, ioin: ioin.raw(), tstep: tstep.raw(),
+                });
+            }
+            check_abort(&mut self.console)?;
+            Ok(())
+        })();
+        // Inhibit FIRST on every exit. A failed/uncertain write is never
+        // retried. Even a confirmed zero is not an emergency stop.
+        self.pins.inhibit();
+        let completed = match result {
+            Ok(()) => true,
+            Err(DynamicError::Bus(error)) => {
+                error!("FAIL dynamic bus node={} confirmed={} cause={:?}; drivers inhibited", node, confirmed, error);
+                halt();
+            }
+            Err(DynamicError::Motion(error)) => {
+                // A known healthy bus can receive an explicit zero only
+                // after inhibition. No recovery or replay of an unsure word.
+                if self.bus.state() != State::Ready {
+                    error!("FAIL dynamic state; drivers inhibited");
+                    halt();
+                }
+                must("dynamic cleanup zero", dynamic_write(&mut self.bus, address, zero, now_us()));
+                confirmed += 1;
+                info!("DYNAMIC_CLEANUP node={} code=0 confirmed; drivers inhibited", node);
+                match error {
+                    MotionError::Abort => {
+                        info!("STOPPED stage=1; drivers inhibited");
+                        false
+                    }
+                    other => {
+                        error!("FAIL dynamic cause={:?}; drivers inhibited", other);
+                        halt();
+                    }
+                }
+            }
+        };
+        let after = must("dynamic IFCNT", self.bus.read::<Ifcnt>(address, budget())).count();
+        let peer_after = must("peer IFCNT", self.bus.read::<Ifcnt>(peer, budget())).count();
+        info!("DYNAMIC_IFCNT node={} target={}->{} peer={}->{} confirmed={}", node, before, after, peer_before, peer_after, confirmed);
+        require("dynamic write isolation", (after.wrapping_sub(before) & 0xff) == confirmed && peer_before == peer_after);
+        check_nodes(&mut self.bus, self.addresses, 2);
+        if completed {
+            require("dynamic writes", confirmed == DYNAMIC_RPM.len() as u32);
+            for (index, record) in records.into_iter().enumerate() {
+                let record = must("dynamic capture", record.ok_or(MotionError::SampleTiming));
+                info!(
+                    "DYNAMIC_STEP index={} rpm={} code={} start_us={} confirmed_us={} first_sample_us={} IOIN={:08x} TSTEP={:08x}",
+                    index, DYNAMIC_RPM[index], codes[index], record.start_us, record.confirmed_us, record.capture.first_us, record.ioin, record.tstep
+                );
+                report(index + 1, record.capture);
+            }
+            info!("DYNAMIC_DONE node={} writes={} final_code=0; drivers inhibited", node, confirmed);
+        }
+        completed
+    }
+
     fn sweep(&mut self) -> bool {
         if !self.baseline(0) {
             return false;
@@ -974,6 +1140,7 @@ fn main() -> ! {
             GatePoll::Ready(command) => {
                 let completed = match command {
                     Command::Baseline => bench.baseline(0),
+                    Command::Dynamic { node } => bench.dynamic(node),
                     Command::Session { node, mode } => bench.session(node, mode),
                     Command::Sweep => bench.sweep(),
                     Command::Compare { node, order } => bench.compare(node, order),

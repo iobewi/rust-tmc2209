@@ -681,3 +681,44 @@ fn tmc18_trace_rejects_bad_time_and_missing_or_duplicate_markers() {
     assert!(trace.push(stamp + 2, [0; 6]));
     assert!(!trace.complete());
 }
+
+#[test]
+fn tmc18_dynamic_plan_is_fixed_and_stops_before_and_after_restart() {
+    use vibration_plan::{prepare_dynamic, DYNAMIC_RPM, DYNAMIC_WRITE_BUDGET_US};
+
+    assert_eq!(DYNAMIC_RPM, [0, 5, 10, 20, 30, 20, 10, 5, 0, 5, 10, 0]);
+    assert_eq!(DYNAMIC_WRITE_BUDGET_US, 200_000);
+    let config = prepare_dynamic().unwrap();
+    assert_eq!(config.gconf().raw(), 0xe0);
+    assert_eq!(config.chopconf().raw(), 0x14030053);
+    assert_eq!(config.pwmconf().raw(), 0xc10d0024);
+    assert_eq!(config.run().code, 8);
+    assert_eq!(config.hold().code, 3);
+    let codes = DYNAMIC_RPM.map(|rpm| velocity(16, rpm * 1000).unwrap().code());
+    assert_eq!(codes, [0, 373, 746, 1491, 2237, 1491, 746, 373, 0, 373, 746, 0]);
+}
+
+#[test]
+fn tmc18_dynamic_command_is_strict_and_consumes_nonce() {
+    let nonce = 0x12ab34cd;
+    assert_eq!(parse_command(b"DYNAMIC 12ab34cd 0", nonce), Some(Command::Dynamic { node: 0 }));
+    assert_eq!(parse_command(b"DYNAMIC 12ab34cd 1", nonce), Some(Command::Dynamic { node: 1 }));
+    for invalid in [
+        b"DYNAMIC 12ab34ce 0".as_slice(),
+        b"DYNAMIC 12ab34cd 2",
+        b"DYNAMIC 12ab34cd -1",
+        b"DYNAMIC 12ab34cd +0",
+        b"DYNAMIC 12ab34cd 0 30",
+        b"DYNAMIC 12ab34cd",
+    ] {
+        assert_eq!(parse_command(invalid, nonce), None);
+    }
+    let mut gate = CommandGate::new(nonce);
+    let mut bytes = b"DYNAMIC 12ab34cd 0\nX".iter().copied();
+    assert_eq!(gate.poll(|| Ok::<_, ()>(bytes.next())), Ok(GatePoll::TrailingInput));
+    let mut gate = CommandGate::new(nonce);
+    let mut bytes = b"DYNAMIC 12ab34cd 0\n".iter().copied();
+    assert_eq!(gate.poll(|| Ok::<_, ()>(bytes.next())), Ok(GatePoll::Ready(Command::Dynamic { node: 0 })));
+    let mut bytes = b"DYNAMIC 12ab34cd 0\n".iter().copied();
+    assert_eq!(gate.poll(|| Ok::<_, ()>(bytes.next())), Ok(GatePoll::Pending));
+}

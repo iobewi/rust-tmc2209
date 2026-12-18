@@ -133,10 +133,135 @@ calibrated physical peak measurements. No increase to IMU rate or I2C
 clock in this revision. Initial enable and the second leg remain outside
 the pause trace; the protocol does not claim their transient is recorded.
 
-## Follow-up (not implemented in phase A)
+## TMC-18A result (independent report, 49e9b22)
 
-After assessment: dynamic VACTUAL updates while keeping ENN low, bounded
-speed ramps and zero/reversal without release; two-node sequential UART
-update latency. No claim that VACTUAL integrates to an exact position.
-For CNC-like open-loop commanded position prefer STEP/DIR pulses; position
-validity is lost on release/missed steps/reset unless independently verified.
+16/16 complete traces, both CRC levels and statistics independently verified.
+STOP and clean subsequent acquisition passed. The smallest release peak
+exceeded the largest hold peak at both markers on both motors. Acceleration
+X excursion (32 samples after the marker relative to the preceding mean):
+
+| Motor | Event | Release range (mg) | Hold range (mg) |
+| --- | --- | ---: | ---: |
+| LEFT | release | 15.3–24.4 | 8.8–10.1 |
+| LEFT | re-enable | 25.8–44.9 | 9.7–13.0 |
+| RIGHT | release | 13.7–50.7 | 8.2–9.7 |
+| RIGHT | re-enable | 22.3–97.7 | 8.8–10.1 |
+
+Release peaks occurred 7–19 ms after the software marker; re-enable peaks
+were larger in all eight release sessions. The earlier isolated large shock
+was not reproduced. Retain ENN low during a normal commanded stop where
+the application requires holding torque; inhibition remains mandatory on
+abort/fault. These chassis measurements do not measure shaft position or
+prove absence of lost steps. Source: independent TMC-18A differential
+qualification supplied by the operator.
+
+## TMC-18B — Dynamic internal-velocity experiment
+
+Reuse vibration, only one targeted motor. No new adapter, dependencies,
+locks, wiring or firmware binaries. This phase deliberately exercises the
+qualified software Bus::write VACTUAL API while ENN is low; the experimental
+adapter's physical timing and cancellation guarantees remain unqualified.
+Configuration and initialization still require both drivers inhibited.
+This is not a hard-real-time motion controller or a production safety path.
+
+Command: DYNAMIC <nonce> <0|1>. Exact node token, current eight-hex-digit
+nonce and final LF; no additional fields or arbitrary speeds. Same one-shot
+gate and STOP behavior. No automatic replay. Authorize each command locally
+with wheels raised, robot secured and independent power cutoff accessible.
+A normal DYNAMIC session keeps the selected driver enabled from initial
+activation through final zero plateau, including the stationary pause.
+The other motor remains inhibited. No STEP pulses; DIR low; profile at
+1/16 interpolated, StealthChop2, requested 300 mA, IRUN=8, IHOLD=3,
+GCONF=000000e0, CHOPCONF=14030053, PWMCONF=c10d0024. 13 writes on target
+during configuration (including VACTUAL=0); then exactly 12 verified
+VACTUAL writes without reconfiguration or intermediate ENN changes.
+
+| Index | Nominal rpm | Code |
+| ---: | ---: | ---: |
+| 0 | 0 | 0 |
+| 1 | 5 | 373 |
+| 2 | 10 | 746 |
+| 3 | 20 | 1491 |
+| 4 | 30 | 2237 |
+| 5 | 20 | 1491 |
+| 6 | 10 | 746 |
+| 7 | 5 | 373 |
+| 8 | 0 | 0 |
+| 9 | 5 | 373 |
+| 10 | 10 | 746 |
+| 11 | 0 | 0 |
+
+Discrete plateaus, not a velocity ramp. Initial 500 ms stationary tuning;
+after each confirmed write (even zero), 1024 IMU samples at 416 Hz and two
+read-only live observations (IOIN and TSTEP). A nominal session lasts
+roughly 30–40 seconds; actual durations depend on UART/acquisition timing.
+No console output during the energized period. The single active-path
+write/read budget is 200000 us absolute deadline from start, stage_polls
+200000, total_polls 20000000; no renewal within a transaction. STOP checked
+before and after each bus call and during IMU sampling. UART is blocking:
+STOP received during a call is processed once the call returns; physical
+latency is not guaranteed by the experimental adapter. Independent power
+cutoff required. Never claim hard 200 ms emergency-stop bound.
+
+On any active-path failure: inhibit first, then report. A bus failure
+halts without a second write or recovery, even if acceptance was uncertain.
+On STOP or non-bus error with known Ready bus, after inhibition only,
+explicitly confirm VACTUAL=0 (one new cleanup write; no retry), then abort
+or halt as appropriate. If cleanup fails, halt inhibited. Normal final
+zero is confirmed before inhibition; VACTUAL=0 alone selects external
+STEP and does not guarantee safety. No torque hold at COMMAND_WAIT.
+
+The 12 per-step summaries are stored locally until inhibition. DYNAMIC_STEP
+records include index, rpm, code, software start/confirmation timestamps,
+first sample read-completion time, raw IOIN and raw TSTEP. WINDOW and six
+VIB lines per step use the original capture path. The writes/reads are not
+concurrent with IMU capture: there is an unobserved interval during each
+verified UART transaction plus the discarded pre-window sample. The data
+describe settled/post-confirmation response and possibly later transients;
+they cannot exclude a short transient during the write or establish exact
+physical timing. No absolute rotor-position or acoustic/couple claims.
+
+### TMC-18B independent qualification
+
+- Candidate: final PR #18 head, build only vibration as phase A. Host fmt,
+  clippy, tests, RISC-V; Xtensa fmt, tree, clippy, locked build, descriptor,
+  image and verified IDLab delivery. No direct flash.
+- Independently audit plan, current/profile, parser, budget, state/error
+  paths: no must/require/logging between enable and inhibit, no retry of
+  uncertain write; exactly one zero cleanup after inhibition on known
+  Ready abort. Confirm no changes to historical command behavior except
+  additional internal timestamp. Verify A trace regressions by host tests.
+- Reject invalid nonce/node/extra fields and trailing byte (exercise with
+  BASE, no movement). Verify startup and command waiting inhibited.
+- Separately authorized DYNAMIC on LEFT then RIGHT, repeat each once if
+  authorized. Wait until DYNAMIC_DONE and fresh nonce; never retry due to
+  incomplete log. Expect CONFIG and diagnostics, DYNAMIC_BEGIN, then after
+  inhibition DYNAMIC_IFCNT target delta 12 modulo 256 / peer unchanged,
+  final diagnostics ENN high and no faults, exactly 12 DYNAMIC_STEP +
+  WINDOW + 6 VIB per step in order, then DONE. Each live IOIN must show
+  ENN=0, STEP/DIR=0, SPREAD=0, correct identity/address. TSTEP is evidence
+  of internal sequencer behavior only; do not equate to measured rpm.
+  Confirm code list, sample count, each write duration <=200000 us, first
+  sample >= confirmation, WINDOW gaps 1000..4000 us, RMS recomputed.
+  Compare stationary index 0 / 8 / 11 with moving plateaus and note any
+  load/current/IMU anomalies. Operator observes physical rotation/stop/
+  restart where possible; absence of observation does not invalidate
+  software dialogue but leaves physical motion unverified.
+- Separately authorized STOP during a nonzero plateau: expect inhibition
+  then DYNAMIC_CLEANUP with confirmed zero, STOPPED, DYNAMIC_IFCNT with
+  target delta equal to confirmed writes including cleanup, peer unchanged,
+  no DYNAMIC_DONE/STEP, COMMAND_ABORTED, fresh nonce. Then authorized
+  DYNAMIC without reset, followed by legacy RUN if authorized. No induced
+  bus fault on energized hardware in this protocol; review fault path
+  independently and rely on prior host fault-injection for bus core.
+- Distinguish software/hardware dialogue, IMU observations, and observed
+  physical motion. Do not claim physical transport timing, position
+  retention or production safety. No firmware changes by qualifier.
+
+## Follow-up (not implemented in phase B)
+
+TMC-18C bounded acceleration/deceleration ramps, TMC-18D zero/reversal
+without release, TMC-18E two-node sequential UART update latency. No claim
+that VACTUAL integrates to an exact position. For CNC-like open-loop
+commanded position prefer STEP/DIR pulses; position validity is lost on
+release/missed steps/reset unless independently verified.
