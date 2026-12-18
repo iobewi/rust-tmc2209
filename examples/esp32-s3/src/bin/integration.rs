@@ -30,16 +30,22 @@ const _: () = assert!(iobewi_console::PRIMARY.same(iobewi_console::ConsoleBacken
 mod uart_profile;
 
 use uart_profile::{
-    read_echo_headroom_us, BASELINE, FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US, TURBO,
+    read_echo_headroom_us, BASELINE, FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US, RATE_230400,
+    RATE_460800, TURBO,
 };
 
-const PROFILE: uart_profile::Profile = if cfg!(feature = "uart-115200") {
+const PROFILE: uart_profile::Profile = if cfg!(feature = "uart-460800") {
+    RATE_460800
+} else if cfg!(feature = "uart-230400") {
+    RATE_230400
+} else if cfg!(feature = "uart-115200") {
     TURBO
 } else if cfg!(feature = "uart-57600") {
     FAST
 } else {
     BASELINE
 };
+const TRANSCRIPT: bool = PROFILE.baud >= TURBO.baud;
 const BOUNDS: Bounds = Bounds {
     timing: PROFILE.timing,
     master_bit_min: PROFILE.master_bit_min,
@@ -128,7 +134,7 @@ fn main() -> ! {
         PROFILE.baud, PROFILE.timing.bit, PROFILE.timing.gaps, PROFILE.timing.margin,
         PROFILE.timing.delivery, PROFILE.master_bit_min, PROFILE.slave_bit_min,
         PROFILE.tx_guard, PROFILE.snapshot, PROFILE.gpio_guard);
-    if cfg!(feature = "uart-115200") {
+    if TRANSCRIPT {
         let recovery = must(
             "transcript recovery window",
             PROFILE.timing.recovery_window().ok_or("no window"),
@@ -152,7 +158,7 @@ fn main() -> ! {
     let monitor = Input::new(p.GPIO17, InputConfig::default().with_pull(Pull::None));
     let adapter = must(
         "adapter",
-        if cfg!(feature = "uart-115200") {
+        if TRANSCRIPT {
             EspUart::new_with_transcript(uart, monitor, BOUNDS)
         } else {
             EspUart::new(uart, monitor, BOUNDS)
@@ -169,7 +175,7 @@ fn main() -> ! {
             Transport::new(adapter),
             &addresses,
             timing,
-            if cfg!(feature = "uart-115200") {
+            if TRANSCRIPT {
                 Echo::Transcript
             } else {
                 Echo::Present

@@ -345,9 +345,22 @@ claiming higher-rate support.
 
 Build the same probe and integration with `--features uart-115200`.
 If both rate features are enabled, 115200 takes precedence. Default
-and 57600 profiles retain their original cutoff. Only the 115200 integration opts into
+and 57600 profiles retain their original cutoff. The 115200 and faster integration profiles opt into
 the B-R1 experimental full transcript policy: exact 4+8 read or 8-byte
 write, CRC, unchanged idle and delivery guard, no silent tail discard.
 It supersedes the failed B FIFO visibility hypothesis; physical bounds
 remain unqualified. See [qualification/TMC-19](../../qualification/TMC-19.md).
 The firmware keeps both motors inhibited. No motor use based on a benchmark PASS.
+
+
+### TMC-19C — experimental 230400 and 460800 baud
+
+Use `--features uart-230400` or `--features uart-460800` on the same
+probe and integration binaries. Both enable uart-bench. Combining
+features selects the highest baud. UART0 and every motion binary
+remain unchanged. Full transcript mode is used at 115200 and above.
+Recovery windows: 3940 us (230400), 3380 us (460800); fixed guards
+unchanged and unqualified. Run 230400 first and proceed to 460800
+only after successful qualification and operator authorization.
+See [TMC-19 phase C](../../qualification/TMC-19.md). Both drivers
+remain independently inhibited and no motor operation is qualified.

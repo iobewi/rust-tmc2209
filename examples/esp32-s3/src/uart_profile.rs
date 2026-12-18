@@ -66,6 +66,31 @@ pub const TURBO: Profile = Profile {
     gpio_guard: 10,
 };
 
+// TMC-19C: conservative integer-microsecond hypotheses, not wire
+// measurements. Only the bit-time terms change; transcript mode does
+// not use the minimum-bit or snapshot fields for echo classification.
+pub const RATE_230400: Profile = Profile {
+    baud: 230_400,
+    timing: Timing {
+        bit: 5,
+        ..TURBO.timing
+    },
+    master_bit_min: 4,
+    slave_bit_min: 3,
+    ..TURBO
+};
+
+pub const RATE_460800: Profile = Profile {
+    baud: 460_800,
+    timing: Timing {
+        bit: 3,
+        ..TURBO.timing
+    },
+    master_bit_min: 2,
+    slave_bit_min: 1,
+    ..TURBO
+};
+
 // Extra assumptions for feasibility arithmetic only: master bit <=17.5 us,
 // combined submission, TxDone observation, scheduling and rounding <=12 us.
 // They have NOT been established physically. Adapter still rejects actual

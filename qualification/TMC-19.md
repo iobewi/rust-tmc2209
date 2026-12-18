@@ -445,3 +445,105 @@ See the [ESP integration notes](../docs/esp-integration.md).
 4. Leave drivers inhibited and release IDLab control. No motion, code
    modifications or merge by qualifier. Report functional verdict
    separately from BLOCKED physical/production qualification.
+
+
+### B-R1 independent outcome (f43673e)
+
+Operator/qualifier report: software and independent oracle PASS;
+19200 and 57600 regression PASS. Seven complete inhibited benchmarks
+at 115200 (five normal starts and two after power-cycle procedures)
+passed 200 RATE_SAMPLE, 20 RATE_PAIR, +120/+120 IFCNT and final diagnostics.
+Five-start min/median/max (ms): read 17.243/17.253/17.308, verified
+write 29.079/29.095/29.218, pair 58.170/58.192/58.291.
+19200 and 57600 median verified writes: 109.459 and 45.131 ms.
+One power-on with ESP before VM failed closed (echo only, no reply).
+Operator reproduced the supply-order dependence. With VM before ESP,
+subsequent captured benchmarks passed, but the initial IFCNT values
+84/83 and 13/12 indicate prior accepted writes. The operator reports
+USB connection/IDLab reconnection resets after an initial automatic
+boot; the precise cause of that extra reset was not independently
+established. First cold boot not fully captured: INDETERMINATE.
+Indirect evidence supports dialogue after power-on, not an independent
+proof of the default SENDDELAY (bootstrap sends SLAVECONF before the
+first read) or physical timing. No motion. Physical bounds BLOCKED.
+
+## Phase C — 230400 then 460800 baud, inhibited transcript benchmark
+
+Differential against f43673e. No changes to the library, generic
+transport, ESP adapter, dependencies, lockfiles, wiring, motion
+firmware or UART0 console. New build-time features
+`uart-230400` and `uart-460800` include uart-bench and affect only
+the existing read-only probe and integration. Highest selected baud
+wins if features are combined. Default 19200 and 57600 keep strict
+echo separation. At 115200 and above the B-R1 full transcript,
+exact lengths, CRC, IFCNT, independent GPIO17 idle guard and
+no-replay rules remain unchanged.
+
+| Profile (microseconds unless baud) | 115200 | 230400 | 460800 |
+|---|---:|---:|---:|
+| maximum bit | 10 | 5 | 3 |
+| minimum master bit | 8 | 4 | 2 |
+| minimum slave bit | 7 | 3 | 1 |
+| RX visibility | 0 | 0 | 0 |
+| gaps | 2000 | 2000 | 2000 |
+| margin | 500 | 500 | 500 |
+| delivery | 40 | 40 | 40 |
+| TxDone guard | 5 | 5 | 5 |
+| snapshot (unused in transcript mode) | 20 | 20 | 20 |
+| GPIO guard | 10 | 10 | 10 |
+| wire window (204 B + G + M) | 4540 | 3520 | 3112 |
+| recovery window (280 B + G + M + L) | 5340 | 3940 | 3380 |
+
+These are explicit experimental timing hypotheses, not measurements.
+No fixed time margins are reduced. The lower bit limits are constructor
+sanity values, not used as a transcript cutoff. At higher baud the
+UART signal integrity, HAL RX error handling and GPIO monitor physical
+coverage still need independent evidence. Datasheet Rev. 1.09 section
+4.1.1 specifies maximum baud fCLK/16; section 18 describes a nominal
+12 MHz internal oscillator. The resulting 750 kbaud is nominal
+arithmetic, NOT a qualified operating point. No external clock change
+or baud above 460800 is requested. Reference:
+https://www.analog.com/media/en/technical-documentation/data-sheets/tmc2209_datasheet_rev1.09.pdf
+
+### C independent qualification mandate
+
+1. Confirm diff against f43673e: only example feature/profile/rate
+   selection, host profile tests and documentation. Verify all five
+   rate selections (highest feature wins in both probe and integration),
+   both new features activate uart-bench, defaults and motion unchanged,
+   all new fixed constants preserved and all expected window arithmetic.
+   Locked fmt/clippy, debug/release tests, RISC-V check/build, strict
+   docs; Xtensa fmt/clippy/build all five default binaries and probe
+   plus integration for all five benchmark rates. No source changes.
+2. With explicit operator authorization and independent motor inhibition
+   and motor power isolation across boot/reset, run 115200 integration
+   regression once via IDLab. Verify complete 200/20, +120/+120 and
+   diagnostics against B-R1. Then at 230400 run the existing read-only
+   probe (one boot plus four authorized MCU resets). Confirm both IOIN
+   identities, exact 4+8 transcript, response CRC, zero RX/overflow
+   errors. Then integration at 230400, one boot plus four authorized
+   MCU resets only after complete initial success. Require RATE_PROFILE
+   baud=230400 bit_max=5 master_min=4 slave_min=3 and RATE_MODEL
+   mode=transcript read_bytes=12 write_bytes=8 recovery_us=3940.
+   Exact 200 RATE_SAMPLE, 20 RATE_PAIR, +120/+120 IFCNT, peer checks,
+   final diagnostics and INTEGRATION_FINISHED in every complete run.
+3. Only if step 2 passes, independent authorization for 460800:
+   same probe and integration campaign, with baud=460800 bit_max=3
+   master_min=2 slave_min=1 recovery_us=3380. Stop at first failure,
+   preserve exact logs, no automatic retry/fallback/retuning. Do not
+   silently switch rates or replay uncertain writes. If a rollback to
+   a much lower baud is separately requested, power-cycle the drivers
+   safely rather than assume automatic resynchronization.
+4. Optional separately authorized true cold TMC reset at highest
+   passing rate; keep ESP and IDLab connection alive if wiring permits.
+   Verify no autonomous MCU boot/traffic between driver power cycle
+   and an authorized single MCU reset; VM/VIO ready before MCU starts.
+   Read history before any reset. If first boot missed or interrupted,
+   retain INDETERMINATE for direct cold coverage. Counter alone does
+   not prove default SENDDELAY. Do not connect powered signals to
+   unpowered I/O outside the hardware's electrical limits.
+5. Report min/median/max for IOIN, verified zero writes, pairs and skew
+   per rate; compare with B-R1. Fixed margins dominate at higher rates,
+   so no proportional speedup is required. Physical bounds remain
+   BLOCKED. No motion, arbitrary register writes, firmware changes
+   or merge by qualifier. Release IDLab control, keep inhibited.

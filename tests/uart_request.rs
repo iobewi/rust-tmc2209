@@ -15,7 +15,8 @@ mod uart_profile;
 use echo_capture::{snapshot_valid, Capture, Plan};
 use request::{visibility_valid, Request};
 use uart_profile::{
-    read_echo_headroom_us, BASELINE, FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US, TURBO,
+    read_echo_headroom_us, BASELINE, FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US, RATE_230400,
+    RATE_460800, TURBO,
 };
 
 #[test]
@@ -182,4 +183,16 @@ fn tmc19b_r1_transcript_profile_does_not_assume_fifo_visibility() {
     assert_eq!(TURBO.rx_visibility_min, 0);
     assert_eq!(TURBO.timing.recovery_window(), Some(5340));
     assert_eq!(read_echo_headroom_us(TURBO, 8_750, FAST_OVERHEAD_US), None);
+}
+
+#[test]
+fn tmc19c_profiles_need_transcripts_not_narrow_echo_snapshots() {
+    for (profile, master_max_ns) in [(RATE_230400, 4_375), (RATE_460800, 2_188)] {
+        assert!(visibility_valid(profile.master_bit_min, 0));
+        assert_eq!(profile.rx_visibility_min, 0);
+        assert_eq!(
+            read_echo_headroom_us(profile, master_max_ns, FAST_OVERHEAD_US),
+            None
+        );
+    }
 }

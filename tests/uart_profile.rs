@@ -2,7 +2,8 @@
 mod uart_profile;
 
 use uart_profile::{
-    read_echo_headroom_us, BASELINE, FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US, TURBO,
+    read_echo_headroom_us, BASELINE, FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US, RATE_230400,
+    RATE_460800, TURBO,
 };
 
 #[test]
@@ -81,4 +82,26 @@ fn tmc19b_r1_preserves_fixed_guards_without_visibility_hypothesis() {
         read_echo_headroom_us(historical_visibility, 8_750, 25),
         None
     );
+}
+
+#[test]
+fn tmc19c_preserves_all_fixed_guards() {
+    for (profile, baud, bit, master, slave, wire, recovery) in [
+        (RATE_230400, 230_400, 5, 4, 3, 3_520, 3_940),
+        (RATE_460800, 460_800, 3, 2, 1, 3_112, 3_380),
+    ] {
+        assert_eq!(profile.baud, baud);
+        assert_eq!(profile.timing.bit, bit);
+        assert_eq!(profile.master_bit_min, master);
+        assert_eq!(profile.slave_bit_min, slave);
+        assert_eq!(profile.timing.wire_window(), Some(wire));
+        assert_eq!(profile.timing.recovery_window(), Some(recovery));
+        assert_eq!(profile.timing.gaps, TURBO.timing.gaps);
+        assert_eq!(profile.timing.margin, TURBO.timing.margin);
+        assert_eq!(profile.timing.delivery, TURBO.timing.delivery);
+        assert_eq!(profile.tx_guard, TURBO.tx_guard);
+        assert_eq!(profile.gpio_guard, TURBO.gpio_guard);
+        assert_eq!(profile.snapshot, TURBO.snapshot);
+        assert_eq!(profile.rx_visibility_min, 0);
+    }
 }
