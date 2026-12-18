@@ -212,3 +212,31 @@ operating point; `COMPARE nonce node fwd|rev` runs one 24-point pass at 1/16.
 Each motor pass needs explicit local authorization; STOP remains a software
 abort only. See [TMC-16](../../qualification/TMC-16.md) for the comparison
 matrix, sample counts, current estimates, limits and qualification.
+
+### TMC-17 acoustic comparison
+
+Use the existing vibration binary with `LISTEN <nonce> <node> <rpm> <profile>`.
+At 10 or 30 rpm, both motor addresses and all six profiles are supported.
+The final speed-only check also accepts exactly 40, 50 or 60 rpm on LEFT
+(node 0), using `ref` only. All LISTEN trials use fixed 1/16 and requested
+300 mA SpreadCycle. RUN and COMPARE limits are unchanged.
+Profiles: `ref`, `toff2`, `toff4`, `hstrt3`, `hstrt7`, `hend2`.
+Each command is a finite individual trial, with the original STOP guard.
+See [TMC-17](../../qualification/TMC-17.md) for individual authorization,
+reference comparisons, and limitations; no automatic tuning or arbitrary writes.
+
+**Observed result:** SpreadCycle produced an audible whistle on this bench
+in all seven Phase A trials; none was heard in the five StealthChop2 trials.
+The five tested CHOPCONF variants did not reduce the whistle at 10 rpm /
+300 mA. The original profile remains the reference; no tuning winner.
+LISTEN is experimental: normal completed trials were verified, but a
+LISTEN-specific interrupted trial and subsequent legacy RUN were not run
+before the operator ended the campaign. Do not equate this with a full
+qualification of LISTEN or of acoustic performance.
+
+Final speed-only check: the operator heard the whistle at all four points
+(30/40/50/60 rpm). A startup jump was observed at 50 rpm (C2).
+The vibration bench deliberately drops ENN before and after velocity
+writes and reconfigures at each trial; it is not a continuous-position
+motion controller. A position-retaining stop/restart is not qualified.
+See the TMC-17 final phase C observations and open position-continuity finding.

@@ -1,4 +1,4 @@
-//! Host-testable TMC-15/16 comparison plans and integer vibration statistics.
+//! Host-testable TMC-15/16/17 comparison plans and integer vibration statistics.
 use rust_tmc2209::{
     config::{ChopperMode, ConfigError, MotionMode, MotorConfig, PreparedConfig},
     helpers::{
@@ -71,6 +71,48 @@ pub const DEFAULT_POINT: OperatingPoint = OperatingPoint {
     current: RunCurrent::Ma400,
 };
 
+pub const ACOUSTIC_POINT: OperatingPoint = OperatingPoint {
+    regulation: Regulation::Spread,
+    current: RunCurrent::Ma300,
+};
+
+/// Raw field codes, one field changed from the TMC-16 reference per profile.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AcousticProfile {
+    Reference,
+    Toff2,
+    Toff4,
+    Hstrt3,
+    Hstrt7,
+    Hend2,
+}
+
+impl AcousticProfile {
+    const fn chopconf(self) -> u32 {
+        match self {
+            Self::Reference => 0x10010053,
+            Self::Toff2 => 0x10010052,
+            Self::Toff4 => 0x10010054,
+            Self::Hstrt3 => 0x10010033,
+            Self::Hstrt7 => 0x10010073,
+            Self::Hend2 => 0x10010153,
+        }
+    }
+}
+
+/// Phase C extends only the reference acoustic trial, not RUN or COMPARE.
+pub fn acoustic_sample_count(milli_rpm: i64, profile: AcousticProfile) -> Option<u32> {
+    match milli_rpm {
+        10_000 | 30_000 => compare_sample_count(milli_rpm),
+        40_000 | 50_000 | 60_000 if profile == AcousticProfile::Reference => Some(SAMPLE_COUNT),
+        _ => None,
+    }
+}
+
+pub fn prepare_acoustic(profile: AcousticProfile) -> Result<PreparedConfig, ConfigError> {
+    prepare_with_chopconf(16, ACOUSTIC_POINT, profile.chopconf())
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CompareOrder {
     Forward,
@@ -125,6 +167,14 @@ pub fn prepare_point(
     microsteps: u16,
     point: OperatingPoint,
 ) -> Result<PreparedConfig, ConfigError> {
+    prepare_with_chopconf(microsteps, point, AcousticProfile::Reference.chopconf())
+}
+
+fn prepare_with_chopconf(
+    microsteps: u16,
+    point: OperatingPoint,
+    chopconf: u32,
+) -> Result<PreparedConfig, ConfigError> {
     let requested = point.current.milliamps() * 1_000;
     MotorConfig {
         sense_microohms: 110_000,
@@ -145,7 +195,7 @@ pub fn prepare_point(
         motion: MotionMode::InternalVelocity,
         powerdown_min_microseconds: 50_000,
         hold_delay_min_microseconds: 25_000,
-        chopconf: Chopconf::from_write(0x10010053)?,
+        chopconf: Chopconf::from_write(chopconf)?,
         pwmconf: Pwmconf::from_write(0xc10d0024)?,
         stall: None,
     }
@@ -237,6 +287,11 @@ pub enum Command {
         node: usize,
         order: CompareOrder,
     },
+    Listen {
+        node: usize,
+        milli_rpm: i64,
+        profile: AcousticProfile,
+    },
     RunPoint {
         node: usize,
         microsteps: u16,
@@ -275,6 +330,39 @@ pub fn parse_command(line: &[u8], challenge: u32) -> Option<Command> {
                 _ => return None,
             };
             Command::Compare { node, order }
+        }
+        "LISTEN" => {
+            let node = match fields.next()? {
+                "0" => 0,
+                "1" => 1,
+                _ => return None,
+            };
+            let milli_rpm = match fields.next()? {
+                "10" => 10_000,
+                "30" => 30_000,
+                "40" => 40_000,
+                "50" => 50_000,
+                "60" => 60_000,
+                _ => return None,
+            };
+            let profile = match fields.next()? {
+                "ref" => AcousticProfile::Reference,
+                "toff2" => AcousticProfile::Toff2,
+                "toff4" => AcousticProfile::Toff4,
+                "hstrt3" => AcousticProfile::Hstrt3,
+                "hstrt7" => AcousticProfile::Hstrt7,
+                "hend2" => AcousticProfile::Hend2,
+                _ => return None,
+            };
+            if milli_rpm > 30_000 && node != 0 {
+                return None;
+            }
+            acoustic_sample_count(milli_rpm, profile)?;
+            Command::Listen {
+                node,
+                milli_rpm,
+                profile,
+            }
         }
         "RUN" => {
             let node = fields.next()?.parse::<usize>().ok()?;

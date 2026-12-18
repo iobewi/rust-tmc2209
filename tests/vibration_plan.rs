@@ -325,3 +325,181 @@ fn tmc16_commands_are_bounded_and_legacy_commands_unchanged() {
         Ok(GatePoll::TrailingInput)
     );
 }
+
+#[test]
+fn tmc17_acoustic_profiles_change_only_one_chopper_field() {
+    use vibration_plan::{prepare_acoustic, AcousticProfile, ACOUSTIC_POINT};
+
+    let reference = prepare_point(16, ACOUSTIC_POINT).unwrap();
+    assert_eq!(
+        prepare_acoustic(AcousticProfile::Reference).unwrap(),
+        reference
+    );
+    assert_eq!(reference.current().raw(), 0x20803);
+    let cases = [
+        (AcousticProfile::Reference, 0x14030053, 0),
+        (AcousticProfile::Toff2, 0x14030052, 0x0f),
+        (AcousticProfile::Toff4, 0x14030054, 0x0f),
+        (AcousticProfile::Hstrt3, 0x14030033, 0x70),
+        (AcousticProfile::Hstrt7, 0x14030073, 0x70),
+        (AcousticProfile::Hend2, 0x14030153, 0x780),
+    ];
+    for (profile, expected, mask) in cases {
+        let config = prepare_acoustic(profile).unwrap();
+        assert_eq!(config.chopconf().raw(), expected);
+        let diff = config.chopconf().raw() ^ reference.chopconf().raw();
+        assert_eq!(diff & !mask, 0);
+        assert_eq!(diff == 0, mask == 0);
+        assert_eq!(config.gconf(), reference.gconf());
+        assert_eq!(config.current(), reference.current());
+        assert_eq!(config.pwmconf(), reference.pwmconf());
+        assert_eq!(config.run(), reference.run());
+        assert_eq!(config.hold(), reference.hold());
+        assert_eq!(config.motion(), reference.motion());
+        assert_eq!(config.powerdown(), reference.powerdown());
+        assert_eq!(config.tpwmthrs(), reference.tpwmthrs());
+        assert_eq!(config.tcoolthrs(), reference.tcoolthrs());
+        assert_eq!(config.sgthrs(), reference.sgthrs());
+        assert_eq!(config.coolconf(), reference.coolconf());
+        assert_eq!(
+            config.powerdown_microseconds(),
+            reference.powerdown_microseconds()
+        );
+        assert_eq!(
+            config.hold_delay_microseconds(),
+            reference.hold_delay_microseconds()
+        );
+    }
+}
+
+#[test]
+fn tmc17_listen_parser_accepts_only_named_profiles_and_two_speeds() {
+    use vibration_plan::AcousticProfile;
+
+    let nonce = 0x12ab34cd;
+    let profiles = [
+        ("ref", AcousticProfile::Reference),
+        ("toff2", AcousticProfile::Toff2),
+        ("toff4", AcousticProfile::Toff4),
+        ("hstrt3", AcousticProfile::Hstrt3),
+        ("hstrt7", AcousticProfile::Hstrt7),
+        ("hend2", AcousticProfile::Hend2),
+    ];
+    for node in 0..2 {
+        for rpm in [10, 30] {
+            for (name, profile) in profiles {
+                let command = format!("LISTEN 12ab34cd {node} {rpm} {name}");
+                assert_eq!(
+                    parse_command(command.as_bytes(), nonce),
+                    Some(Command::Listen {
+                        node,
+                        milli_rpm: rpm * 1000,
+                        profile,
+                    })
+                );
+            }
+        }
+    }
+    for invalid in [
+        &b"LISTEN 12ab34cd 0 0 ref"[..],
+        b"LISTEN 12ab34cd 0 -10 ref",
+        b"LISTEN 12ab34cd 0 5 ref",
+        b"LISTEN 12ab34cd 0 20 ref",
+        b"LISTEN 12ab34cd 0 31 ref",
+        b"LISTEN 12ab34cd 2 10 ref",
+        b"LISTEN 12ab34cd 0 10 toff0",
+        b"LISTEN 12ab34cd 0 10 toff1",
+        b"LISTEN 12ab34cd 0 10 hstrt8",
+        b"LISTEN 12ab34cd 0 10 hend15",
+        b"LISTEN 12ab34cd 0 10 14030053",
+        b"LISTEN 12ab34cd 0 10 ref 400",
+        b"LISTEN 12ab34cd 0 10 ref toff2",
+        b"LISTEN 12ab34cd 0 10",
+        b"LISTEN 12ab34ce 0 10 ref",
+    ] {
+        assert_eq!(parse_command(invalid, nonce), None);
+    }
+    let mut gate = CommandGate::new(nonce);
+    let mut input = b"LISTEN 12ab34cd 0 10 toff2\nX".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(input.next())),
+        Ok(GatePoll::TrailingInput)
+    );
+    let mut gate = CommandGate::new(nonce);
+    let mut input = b"LISTEN 12ab34cd 1 30 hend2\n".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(input.next())),
+        Ok(GatePoll::Ready(Command::Listen {
+            node: 1,
+            milli_rpm: 30_000,
+            profile: AcousticProfile::Hend2,
+        }))
+    );
+    let mut replay = b"LISTEN 12ab34cd 1 30 hend2\n".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(replay.next())),
+        Ok(GatePoll::Pending)
+    );
+}
+
+#[test]
+fn tmc17_phase_c_extends_only_left_reference_listen() {
+    use vibration_plan::{acoustic_sample_count, AcousticProfile};
+
+    let nonce = 0x12ab34cd;
+    for (rpm, code) in [(40, 2983), (50, 3728), (60, 4474)] {
+        let milli_rpm = rpm * 1000;
+        assert_eq!(
+            parse_command(format!("LISTEN 12ab34cd 0 {rpm} ref").as_bytes(), nonce),
+            Some(Command::Listen {
+                node: 0,
+                milli_rpm,
+                profile: AcousticProfile::Reference,
+            })
+        );
+        assert_eq!(
+            acoustic_sample_count(milli_rpm, AcousticProfile::Reference),
+            Some(SAMPLE_COUNT)
+        );
+        assert_eq!(velocity(16, milli_rpm).unwrap().code(), code);
+        assert!(compare_sample_count(milli_rpm).is_none());
+        for command in [
+            format!("LISTEN 12ab34cd 1 {rpm} ref"),
+            format!("LISTEN 12ab34cd 0 {rpm} toff2"),
+            format!("RUN 12ab34cd 0 16 {rpm} spread 300"),
+            format!("RUN 12ab34cd 0 16 {rpm}"),
+        ] {
+            assert_eq!(parse_command(command.as_bytes(), nonce), None);
+        }
+        for profile in [
+            AcousticProfile::Toff2,
+            AcousticProfile::Toff4,
+            AcousticProfile::Hstrt3,
+            AcousticProfile::Hstrt7,
+            AcousticProfile::Hend2,
+        ] {
+            assert!(acoustic_sample_count(milli_rpm, profile).is_none());
+        }
+    }
+    for rpm in [0, -40, 31, 39, 41, 49, 51, 59, 61, 100] {
+        assert_eq!(
+            parse_command(format!("LISTEN 12ab34cd 0 {rpm} ref").as_bytes(), nonce),
+            None
+        );
+        assert!(acoustic_sample_count(rpm * 1000, AcousticProfile::Reference).is_none());
+    }
+    assert_eq!(
+        acoustic_sample_count(10_000, AcousticProfile::Reference),
+        Some(2997)
+    );
+    assert_eq!(
+        acoustic_sample_count(30_000, AcousticProfile::Reference),
+        Some(1024)
+    );
+    let mut gate = CommandGate::new(nonce);
+    let mut bytes = b"LISTEN 12ab34cd 0 60 ref\nX".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::TrailingInput)
+    );
+}
