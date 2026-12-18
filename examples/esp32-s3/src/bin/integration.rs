@@ -125,9 +125,18 @@ fn main() -> ! {
         PROFILE.timing.delivery, PROFILE.master_bit_min, PROFILE.slave_bit_min,
         PROFILE.tx_guard, PROFILE.snapshot, PROFILE.gpio_guard);
     if cfg!(feature = "uart-57600") {
-        let read = must("read echo model", echo_headroom_us(FAST, 4, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US).ok_or("no window"));
-        let write = must("write echo model", echo_headroom_us(FAST, 8, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US).ok_or("no window"));
-        info!("RATE_MODEL read_slack_us={} write_slack_us={}; hypothetical, not measured", read, write);
+        let read = must(
+            "read echo model",
+            echo_headroom_us(FAST, 4, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US).ok_or("no window"),
+        );
+        let write = must(
+            "write echo model",
+            echo_headroom_us(FAST, 8, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US).ok_or("no window"),
+        );
+        info!(
+            "RATE_MODEL read_slack_us={} write_slack_us={}; hypothetical, not measured",
+            read, write
+        );
     }
     let monitor = Input::new(p.GPIO17, InputConfig::default().with_pull(Pull::None));
     let adapter = must("adapter", EspUart::new(uart, monitor, BOUNDS));
@@ -215,21 +224,24 @@ fn benchmark(bus: &mut Bus<EspUart<'_>>, addresses: [Address; 2]) {
     }
 
     fn elapsed(start: u64, end: u64) -> u64 {
-        must("benchmark clock", end.checked_sub(start).ok_or("clock regression"))
+        must(
+            "benchmark clock",
+            end.checked_sub(start).ok_or("clock regression"),
+        )
     }
 
     fn counters(bus: &mut Bus<EspUart<'_>>, addresses: [Address; 2]) -> [u32; 2] {
-        addresses.map(|address| must("benchmark IFCNT", bus.read::<Ifcnt>(address, budget())).count())
+        addresses
+            .map(|address| must("benchmark IFCNT", bus.read::<Ifcnt>(address, budget())).count())
     }
 
-    fn verify_counts(
-        bus: &mut Bus<EspUart<'_>>,
-        addresses: [Address; 2],
-        expected: [u32; 2],
-    ) {
+    fn verify_counts(bus: &mut Bus<EspUart<'_>>, addresses: [Address; 2], expected: [u32; 2]) {
         let actual = counters(bus, addresses);
         if actual != expected {
-            error!("FAIL benchmark IFCNT expected={:?} actual={:?}", expected, actual);
+            error!(
+                "FAIL benchmark IFCNT expected={:?} actual={:?}",
+                expected, actual
+            );
             halt();
         }
     }
@@ -242,7 +254,11 @@ fn benchmark(bus: &mut Bus<EspUart<'_>>, addresses: [Address; 2]) {
             || ioin.spread_en() != 0
             || (ioin.ms1() | (ioin.ms2() << 1)) != u32::from(address.get())
         {
-            error!("FAIL benchmark IOIN node={} raw={:08x}", address.get(), ioin.raw());
+            error!(
+                "FAIL benchmark IOIN node={} raw={:08x}",
+                address.get(),
+                ioin.raw()
+            );
             halt();
         }
     }
@@ -252,7 +268,10 @@ fn benchmark(bus: &mut Bus<EspUart<'_>>, addresses: [Address; 2]) {
     // Typed zero, no movement and no other register configuration.
     let zero = must("benchmark VACTUAL zero", Vactual::from_write(0));
     let mut expected = counters(bus, addresses);
-    info!("RATE_BEGIN rounds={} pairs={} left={} right={}", ROUNDS, PAIRS, expected[0], expected[1]);
+    info!(
+        "RATE_BEGIN rounds={} pairs={} left={} right={}",
+        ROUNDS, PAIRS, expected[0], expected[1]
+    );
     for round in 0..ROUNDS {
         for (node, address) in addresses.into_iter().enumerate() {
             let start = now();
@@ -264,8 +283,16 @@ fn benchmark(bus: &mut Bus<EspUart<'_>>, addresses: [Address; 2]) {
             let write_end = now();
             expected[node] = (expected[node] + 1) & 0xff;
             verify_counts(bus, addresses, expected);
-            info!("RATE_SAMPLE round={} node={} IOIN={:08x} read_us={} write_us={} left={} right={}",
-                round, node, ioin.raw(), elapsed(start, end), elapsed(write_start, write_end), expected[0], expected[1]);
+            info!(
+                "RATE_SAMPLE round={} node={} IOIN={:08x} read_us={} write_us={} left={} right={}",
+                round,
+                node,
+                ioin.raw(),
+                elapsed(start, end),
+                elapsed(write_start, write_end),
+                expected[0],
+                expected[1]
+            );
         }
     }
 
@@ -273,15 +300,24 @@ fn benchmark(bus: &mut Bus<EspUart<'_>>, addresses: [Address; 2]) {
     // measurements from the individual peer-isolation measurements.
     for round in 0..PAIRS {
         for address in addresses {
-            check_pins(must("pair IOIN", bus.read::<Ioin>(address, budget())), address);
+            check_pins(
+                must("pair IOIN", bus.read::<Ioin>(address, budget())),
+                address,
+            );
         }
         let first = round % 2;
         let second = 1 - first;
         let first_start = now();
-        must("pair first zero", bus.write(addresses[first], zero, budget()));
+        must(
+            "pair first zero",
+            bus.write(addresses[first], zero, budget()),
+        );
         let first_end = now();
         let second_start = now();
-        must("pair second zero", bus.write(addresses[second], zero, budget()));
+        must(
+            "pair second zero",
+            bus.write(addresses[second], zero, budget()),
+        );
         let second_end = now();
         expected = expected.map(|count| (count + 1) & 0xff);
         verify_counts(bus, addresses, expected);
@@ -292,7 +328,10 @@ fn benchmark(bus: &mut Bus<EspUart<'_>>, addresses: [Address; 2]) {
     }
 
     for address in addresses {
-        let report = must("benchmark final diagnostics", bus.diagnostics(address, budget()));
+        let report = must(
+            "benchmark final diagnostics",
+            bus.diagnostics(address, budget()),
+        );
         let raw = report.raw();
         check_pins(raw.pins, address);
         let before = raw.global_before();
@@ -300,14 +339,27 @@ fn benchmark(bus: &mut Bus<EspUart<'_>>, addresses: [Address; 2]) {
         let driver = raw.driver_status();
         if driver.fault_indicated()
             || driver.overtemperature_warning
-            || before.reset || before.driver_error || before.charge_pump_undervoltage
-            || after.reset || after.driver_error || after.charge_pump_undervoltage
+            || before.reset
+            || before.driver_error
+            || before.charge_pump_undervoltage
+            || after.reset
+            || after.driver_error
+            || after.charge_pump_undervoltage
         {
             error!("FAIL benchmark diagnostic node={}", address.get());
             halt();
         }
-        info!("RATE_FINAL node={} IOIN={:08x} GSTAT={:08x}/{:08x} DRV_STATUS={:08x}",
-            address.get(), raw.pins.raw(), raw.gstat_before.raw(), raw.gstat_after.raw(), raw.driver.raw());
+        info!(
+            "RATE_FINAL node={} IOIN={:08x} GSTAT={:08x}/{:08x} DRV_STATUS={:08x}",
+            address.get(),
+            raw.pins.raw(),
+            raw.gstat_before.raw(),
+            raw.gstat_after.raw(),
+            raw.driver.raw()
+        );
     }
-    info!("RATE_FINISHED rounds={} pairs={} left={} right={}; motors inhibited", ROUNDS, PAIRS, expected[0], expected[1]);
+    info!(
+        "RATE_FINISHED rounds={} pairs={} left={} right={}; motors inhibited",
+        ROUNDS, PAIRS, expected[0], expected[1]
+    );
 }

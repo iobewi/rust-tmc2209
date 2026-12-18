@@ -15,8 +15,14 @@ fn tmc19a_profiles_preserve_fixed_guards_and_reset_turnaround_model() {
     assert_eq!(FAST.tx_guard, BASELINE.tx_guard);
     assert_eq!(FAST.gpio_guard, BASELINE.gpio_guard);
     assert_eq!(FAST.snapshot, 20);
-    assert_eq!(echo_headroom_us(FAST, 4, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US), Some(23));
-    assert_eq!(echo_headroom_us(FAST, 8, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US), Some(3));
+    assert_eq!(
+        echo_headroom_us(FAST, 4, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US),
+        Some(23)
+    );
+    assert_eq!(
+        echo_headroom_us(FAST, 8, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US),
+        Some(3)
+    );
 }
 
 #[test]
@@ -24,7 +30,13 @@ fn tmc19a_model_rejects_missed_boundary_and_overflow() {
     assert_eq!(echo_headroom_us(FAST, 8, FAST_MASTER_BIT_MAX_NS, 15), None);
     assert_eq!(echo_headroom_us(FAST, 8, FAST_MASTER_BIT_MAX_NS, 16), None);
     assert_eq!(echo_headroom_us(FAST, 4, 20_000, FAST_OVERHEAD_US), None);
-    assert_eq!(echo_headroom_us(FAST, 5, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US), None);
+    assert_eq!(
+        echo_headroom_us(FAST, 5, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US),
+        None
+    );
     assert_eq!(echo_headroom_us(FAST, 4, u64::MAX, FAST_OVERHEAD_US), None);
-    assert_eq!(echo_headroom_us(FAST, 4, FAST_MASTER_BIT_MAX_NS, u64::MAX), None);
+    assert_eq!(
+        echo_headroom_us(FAST, 4, FAST_MASTER_BIT_MAX_NS, u64::MAX),
+        None
+    );
 }

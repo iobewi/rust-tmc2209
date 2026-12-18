@@ -54,7 +54,12 @@ pub const FAST_OVERHEAD_US: u64 = 12;
 
 /// Positive modelled slack before earliest reply for the two supported
 /// frame lengths. Checked arithmetic and strict cutoff; zero is unavailable.
-pub fn echo_headroom_us(profile: Profile, bytes: u64, master_max_ns: u64, overhead_us: u64) -> Option<u64> {
+pub fn echo_headroom_us(
+    profile: Profile,
+    bytes: u64,
+    master_max_ns: u64,
+    overhead_us: u64,
+) -> Option<u64> {
     if !matches!(bytes, 4 | 8) || master_max_ns == 0 {
         return None;
     }
