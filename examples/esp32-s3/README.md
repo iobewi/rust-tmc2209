@@ -178,3 +178,19 @@ Deliver exclusively through IDLab, with the same external inhibition,
 motor disconnection and target checks. No motion or motor current
 qualification is implied. See qualification/TMC-13.md for the expected
 words and complete console acceptance criteria.
+
+## TMC-14 motor motion bench (local supervision required)
+
+    cargo +esp build --release --locked --bin motion
+    espflash save-image --chip esp32s3 target/xtensa-esp32s3-none-elf/release/motion motion.bin
+
+The new binary is for the lifted robot with 42SHDC3025-24B motors and
+12 V VM. It prepares the two conservative STEP/DIR profiles and waits
+for a deliberate BOOT (GPIO0 active-low) release/press/release after
+boot. No motor activation on reset; six finite motion legs, one
+requested revolution per leg. No UART access or logging while enabled.
+A BOOT press during pulse generation/settling requests software stop.
+Use independent power removal, not this button as an emergency stop.
+Verify the actual button mapping, wiring and physical clearance before
+delivery through IDLab. See qualification/TMC-14.md for limits,
+exact settings and acceptance; no direct flash or unattended run.
