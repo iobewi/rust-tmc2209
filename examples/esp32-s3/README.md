@@ -1,5 +1,32 @@
 # ESP32-S3 UART/GPIO probe (TMC-12A)
 
+## Basic usage (default executable)
+
+`basic` is the minimal two-node UART usage example. Build from this directory:
+
+```sh
+cargo +esp build --release --locked
+```
+
+The default target uses 230400 baud, full transcript mode, the existing
+GPIO wiring (TX9 via 1 kOhm, RX8, monitor17, ENN7/13, STEP16/21,
+DIR15/14, BOOT0) and addresses 0/1. VM/VIO must be ready before MCU
+initialization. It initializes and configures both nodes while inhibited,
+then waits for a fresh BOOT press/release. With free wheels and independent
+hardware cutoff, it commands 5 rpm for up to two seconds, inhibits both
+drivers and clears velocity. BOOT requests abort; bus calls are bounded
+but not interruptible. On uncertain write it inhibits and halts without
+retry. No automatic replay. Current and speed are requested values,
+not measured. This is not a safety controller or a real-time stop guarantee.
+
+The example uses the previously exercised 300 mA RMS / 1/16 StealthChop2
+profile and TMC-19D timing hypotheses. D6 physical qualification remains
+BLOCKED. TMC-20 is software review only; the assembled example is not
+independently hardware-qualified. No IMU or qualification logging is used.
+The five existing qualification binaries and their feature selection remain
+unchanged; select them explicitly with `--bin`.
+
+
 Experimental measurement firmware, not the production adapter. No core
 dependency or source change. No physical PASS is implied by compilation.
 

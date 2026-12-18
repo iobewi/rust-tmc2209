@@ -3,7 +3,7 @@ name = "tmc2209-s3-probe"
 version = "0.1.0"
 edition = "2021"
 publish = false
-default-run = "tmc2209-s3-probe"
+default-run = "basic"
 
 [features]
 # Inhibited UART benchmark, selectable at build time only.

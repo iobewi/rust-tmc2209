@@ -34,6 +34,13 @@ Use StealthChop2 when quiet low-speed operation is the priority, subject
 to the application's own torque and vibration requirements. See
 [TMC-17 results and limitations](qualification/TMC-17.md#final-report-and-closure).
 
+## Basic ESP32-S3 example
+
+The [basic example](examples/esp32-s3/README.md#basic-usage-default-executable)
+is the default executable of the ESP32-S3 example package. It demonstrates
+initialization, configuration and a one-shot velocity command at 230400 baud.
+The generic crate and historical qualification executables are unchanged.
+
 ## Development
 
 ```sh
