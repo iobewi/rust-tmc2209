@@ -203,3 +203,12 @@ The existing physical UART0 console accepts bounded `BASE`, `RUN` and
 No BOOT button needed. Send `STOP` to request inhibition; not an emergency stop.
 See [TMC-15](../../qualification/TMC-15.md) for parameters, safeguards,
 MinIMU wiring, independent qualification and interpretation.
+
+## TMC-16 — regulation/current/speed comparison
+
+Same `vibration` binary and UART0 challenge. Extended
+`RUN nonce node microsteps rpm stealth|spread 200|300|400` selects a bounded
+operating point; `COMPARE nonce node fwd|rev` runs one 24-point pass at 1/16.
+Each motor pass needs explicit local authorization; STOP remains a software
+abort only. See [TMC-16](../../qualification/TMC-16.md) for the comparison
+matrix, sample counts, current estimates, limits and qualification.

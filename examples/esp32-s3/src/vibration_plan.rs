@@ -1,4 +1,4 @@
-//! Host-testable TMC-15 compare plan and integer vibration statistics.
+//! Host-testable TMC-15/16 comparison plans and integer vibration statistics.
 use rust_tmc2209::{
     config::{ChopperMode, ConfigError, MotionMode, MotorConfig, PreparedConfig},
     helpers::{
@@ -12,6 +12,8 @@ use rust_tmc2209::{
 pub const RESOLUTIONS: [u16; 5] = [16, 32, 64, 128, 256];
 pub const SAMPLE_COUNT: u32 = 1024;
 pub const RPM_MILLI: i64 = 30_000;
+pub const MAX_SAMPLE_COUNT: u32 = 6_000;
+pub const COMPARE_COUNT: usize = 24;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Trial {
@@ -35,19 +37,110 @@ pub fn trial(index: usize) -> Option<Trial> {
     })
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Regulation {
+    Stealth,
+    Spread,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RunCurrent {
+    Ma200,
+    Ma300,
+    Ma400,
+}
+
+impl RunCurrent {
+    pub const fn milliamps(self) -> u32 {
+        match self {
+            Self::Ma200 => 200,
+            Self::Ma300 => 300,
+            Self::Ma400 => 400,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OperatingPoint {
+    pub regulation: Regulation,
+    pub current: RunCurrent,
+}
+
+pub const DEFAULT_POINT: OperatingPoint = OperatingPoint {
+    regulation: Regulation::Stealth,
+    current: RunCurrent::Ma400,
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CompareOrder {
+    Forward,
+    Reverse,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CompareTrial {
+    pub milli_rpm: i64,
+    pub point: OperatingPoint,
+}
+
+/// One full factorial pass for one motor, at 1/16 with interpolation.
+/// Reverse reverses the complete order, not the physical direction.
+pub fn compare_trial(index: usize, order: CompareOrder) -> Option<CompareTrial> {
+    if index >= COMPARE_COUNT {
+        return None;
+    }
+    let index = match order {
+        CompareOrder::Forward => index,
+        CompareOrder::Reverse => COMPARE_COUNT - 1 - index,
+    };
+    let speeds = [5_000, 10_000, 20_000, 30_000];
+    let currents = [RunCurrent::Ma200, RunCurrent::Ma300, RunCurrent::Ma400];
+    let modes = [Regulation::Stealth, Regulation::Spread];
+    Some(CompareTrial {
+        milli_rpm: speeds[index / 6],
+        point: OperatingPoint {
+            current: currents[(index / 2) % 3],
+            regulation: modes[index % 2],
+        },
+    })
+}
+
+/// At least the historic 1024 pairs; otherwise 1.2 nominal revolutions
+/// at 416 Hz. Actual mechanical rotation and sensor clock are unmeasured.
+pub fn compare_sample_count(milli_rpm: i64) -> Option<u32> {
+    let magnitude = milli_rpm.unsigned_abs();
+    if !(5_000..=30_000).contains(&magnitude) {
+        return None;
+    }
+    let count = (416_u64 * 72_000).div_ceil(magnitude) + 1;
+    let count = u32::try_from(count).ok()?.max(SAMPLE_COUNT);
+    (count <= MAX_SAMPLE_COUNT).then_some(count)
+}
+
 pub fn prepare(microsteps: u16) -> Result<PreparedConfig, ConfigError> {
+    prepare_point(microsteps, DEFAULT_POINT)
+}
+
+pub fn prepare_point(
+    microsteps: u16,
+    point: OperatingPoint,
+) -> Result<PreparedConfig, ConfigError> {
+    let requested = point.current.milliamps() * 1_000;
     MotorConfig {
         sense_microohms: 110_000,
         vsense: Vsense::Low,
         reference: Reference::Internal,
         clock_hz: 12_000_000,
-        run_rms_microamps: 400_000,
-        hold_rms_microamps: 200_000,
+        run_rms_microamps: requested,
+        hold_rms_microamps: requested / 2,
         microsteps,
         interpolate: true,
         reverse: false,
-        chopper: ChopperMode::StealthChop {
-            upper_step_millihz: None,
+        chopper: match point.regulation {
+            Regulation::Stealth => ChopperMode::StealthChop {
+                upper_step_millihz: None,
+            },
+            Regulation::Spread => ChopperMode::SpreadCycle,
         },
         motion: MotionMode::InternalVelocity,
         powerdown_min_microseconds: 50_000,
@@ -81,7 +174,7 @@ impl AxisStats {
 
     // Mean-removed population RMS, rounded down, in thousandths of raw LSB.
     pub fn rms_milli_lsb(self, count: u32) -> Option<u64> {
-        if count == 0 || count > SAMPLE_COUNT {
+        if count == 0 || count > MAX_SAMPLE_COUNT {
             return None;
         }
         let n = u128::from(count);
@@ -97,6 +190,7 @@ impl AxisStats {
 pub struct Window {
     pub axes: [AxisStats; 6],
     pub count: u32,
+    limit: u32,
 }
 
 impl Window {
@@ -104,12 +198,22 @@ impl Window {
         Self {
             axes: [AxisStats::EMPTY; 6],
             count: 0,
+            limit: SAMPLE_COUNT,
         }
+    }
+
+    pub fn with_limit(limit: u32) -> Option<Self> {
+        if !(SAMPLE_COUNT..=MAX_SAMPLE_COUNT).contains(&limit) {
+            return None;
+        }
+        let mut window = Self::new();
+        window.limit = limit;
+        Some(window)
     }
 
     /// Reject clipping and excess samples without changing previous statistics.
     pub fn push(&mut self, values: [i16; 6]) -> bool {
-        if self.count >= SAMPLE_COUNT || values.iter().any(|v| v.unsigned_abs() >= 32_760) {
+        if self.count >= self.limit || values.iter().any(|v| v.unsigned_abs() >= 32_760) {
             return false;
         }
         for (axis, sample) in self.axes.iter_mut().zip(values) {
@@ -129,6 +233,16 @@ impl Window {
 pub enum Command {
     Baseline,
     Sweep,
+    Compare {
+        node: usize,
+        order: CompareOrder,
+    },
+    RunPoint {
+        node: usize,
+        microsteps: u16,
+        milli_rpm: i64,
+        point: OperatingPoint,
+    },
     Run {
         node: usize,
         microsteps: u16,
@@ -150,6 +264,18 @@ pub fn parse_command(line: &[u8], challenge: u32) -> Option<Command> {
     let command = match action {
         "BASE" => Command::Baseline,
         "SWEEP" => Command::Sweep,
+        "COMPARE" => {
+            let node = fields.next()?.parse::<usize>().ok()?;
+            if node > 1 {
+                return None;
+            }
+            let order = match fields.next()? {
+                "fwd" => CompareOrder::Forward,
+                "rev" => CompareOrder::Reverse,
+                _ => return None,
+            };
+            Command::Compare { node, order }
+        }
         "RUN" => {
             let node = fields.next()?.parse::<usize>().ok()?;
             let microsteps = fields.next()?.parse::<u16>().ok()?;
@@ -160,10 +286,34 @@ pub fn parse_command(line: &[u8], challenge: u32) -> Option<Command> {
             {
                 return None;
             }
-            Command::Run {
-                node,
-                microsteps,
-                milli_rpm: rpm * 1000,
+            match fields.next() {
+                None => Command::Run {
+                    node,
+                    microsteps,
+                    milli_rpm: rpm * 1000,
+                },
+                Some(mode) => {
+                    let regulation = match mode {
+                        "stealth" => Regulation::Stealth,
+                        "spread" => Regulation::Spread,
+                        _ => return None,
+                    };
+                    let current = match fields.next()? {
+                        "200" => RunCurrent::Ma200,
+                        "300" => RunCurrent::Ma300,
+                        "400" => RunCurrent::Ma400,
+                        _ => return None,
+                    };
+                    Command::RunPoint {
+                        node,
+                        microsteps,
+                        milli_rpm: rpm * 1000,
+                        point: OperatingPoint {
+                            regulation,
+                            current,
+                        },
+                    }
+                }
             }
         }
         _ => return None,

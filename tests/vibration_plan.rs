@@ -2,8 +2,9 @@
 mod vibration_plan;
 
 use vibration_plan::{
-    parse_command, prepare, trial, velocity, Command, CommandGate, GatePoll, Window, RESOLUTIONS,
-    SAMPLE_COUNT,
+    compare_sample_count, compare_trial, parse_command, prepare, prepare_point, trial, velocity,
+    Command, CommandGate, CompareOrder, GatePoll, OperatingPoint, Regulation, RunCurrent, Window,
+    COMPARE_COUNT, DEFAULT_POINT, MAX_SAMPLE_COUNT, RESOLUTIONS, SAMPLE_COUNT,
 };
 
 #[test]
@@ -169,4 +170,158 @@ fn command_poll_is_bounded_and_propagates_rx_faults() {
     let mut gate = CommandGate::new(0x12ab34cd);
     let mut bytes = b"BASE 12ab34cd\n".iter().copied();
     assert_eq!(gate.poll(|| bytes.next().map(Some).ok_or("RX")), Err("RX"));
+}
+
+#[test]
+fn tmc16_factorial_has_every_combination_and_reverse_order() {
+    let mut seen = [[[0; 2]; 3]; 4];
+    for index in 0..COMPARE_COUNT {
+        let forward = compare_trial(index, CompareOrder::Forward).unwrap();
+        let reverse = compare_trial(COMPARE_COUNT - 1 - index, CompareOrder::Reverse).unwrap();
+        assert_eq!(forward, reverse);
+        let speed = match forward.milli_rpm {
+            5_000 => 0,
+            10_000 => 1,
+            20_000 => 2,
+            30_000 => 3,
+            _ => panic!("unexpected speed"),
+        };
+        let current = match forward.point.current {
+            RunCurrent::Ma200 => 0,
+            RunCurrent::Ma300 => 1,
+            RunCurrent::Ma400 => 2,
+        };
+        let mode = match forward.point.regulation {
+            Regulation::Stealth => 0,
+            Regulation::Spread => 1,
+        };
+        seen[speed][current][mode] += 1;
+    }
+    assert_eq!(seen, [[[1; 2]; 3]; 4]);
+    assert!(compare_trial(COMPARE_COUNT, CompareOrder::Forward).is_none());
+    assert!(compare_trial(COMPARE_COUNT, CompareOrder::Reverse).is_none());
+}
+
+#[test]
+fn tmc16_profiles_quantize_current_and_select_chopper_only() {
+    let currents = [
+        (RunCurrent::Ma200, 5, 2, 183_576, 91_788),
+        (RunCurrent::Ma300, 8, 3, 275_364, 122_384),
+        (RunCurrent::Ma400, 12, 5, 397_748, 183_576),
+    ];
+    for (current, irun, ihold, run_upper, hold_upper) in currents {
+        for (regulation, gconf) in [(Regulation::Stealth, 0xe0), (Regulation::Spread, 0xe4)] {
+            let profile = prepare_point(
+                16,
+                OperatingPoint {
+                    regulation,
+                    current,
+                },
+            )
+            .unwrap();
+            assert_eq!(profile.gconf().raw(), gconf);
+            assert_eq!(profile.chopconf().raw(), 0x14030053);
+            assert_eq!(profile.pwmconf().raw(), 0xc10d0024);
+            assert_eq!(profile.run().code, irun);
+            assert_eq!(profile.hold().code, ihold);
+            assert_eq!(profile.run().estimate.rms_upper_microamps.ceil(), run_upper);
+            assert_eq!(
+                profile.hold().estimate.rms_upper_microamps.ceil(),
+                hold_upper
+            );
+        }
+    }
+    for resolution in RESOLUTIONS {
+        assert_eq!(
+            prepare(resolution),
+            prepare_point(resolution, DEFAULT_POINT)
+        );
+    }
+}
+
+#[test]
+fn tmc16_longer_capture_has_bounded_sample_count_and_same_rms() {
+    for (rpm, count) in [
+        (5_000, 5992),
+        (10_000, 2997),
+        (20_000, 1499),
+        (30_000, 1024),
+    ] {
+        assert_eq!(compare_sample_count(rpm), Some(count));
+        assert_eq!(compare_sample_count(-rpm), Some(count));
+        assert!((SAMPLE_COUNT..=MAX_SAMPLE_COUNT).contains(&count));
+    }
+    for rpm in [0, 4_999, -30_001, i64::MIN] {
+        assert!(compare_sample_count(rpm).is_none());
+    }
+    assert!(Window::with_limit(SAMPLE_COUNT - 1).is_none());
+    assert!(Window::with_limit(MAX_SAMPLE_COUNT + 1).is_none());
+    let mut window = Window::with_limit(5992).unwrap();
+    for index in 0..5992 {
+        let value = if index % 2 == 0 { 900 } else { 1100 };
+        assert!(window.push([value; 6]));
+    }
+    assert_eq!(window.axes[0].rms_milli_lsb(window.count), Some(100_000));
+    assert!(!window.push([0; 6]));
+}
+
+#[test]
+fn tmc16_commands_are_bounded_and_legacy_commands_unchanged() {
+    let nonce = 0x12ab34cd;
+    assert_eq!(
+        parse_command(b"RUN 12ab34cd 1 16 -10 spread 300", nonce),
+        Some(Command::RunPoint {
+            node: 1,
+            microsteps: 16,
+            milli_rpm: -10_000,
+            point: OperatingPoint {
+                regulation: Regulation::Spread,
+                current: RunCurrent::Ma300,
+            },
+        })
+    );
+    assert_eq!(
+        parse_command(b"COMPARE 12ab34cd 0 fwd", nonce),
+        Some(Command::Compare {
+            node: 0,
+            order: CompareOrder::Forward,
+        })
+    );
+    assert_eq!(
+        parse_command(b"COMPARE 12ab34cd 1 rev", nonce),
+        Some(Command::Compare {
+            node: 1,
+            order: CompareOrder::Reverse,
+        })
+    );
+    assert_eq!(
+        parse_command(b"RUN 12ab34cd 1 16 30", nonce),
+        Some(Command::Run {
+            node: 1,
+            microsteps: 16,
+            milli_rpm: 30_000,
+        })
+    );
+    for invalid in [
+        &b"RUN 12ab34cd 0 16 30 stealth"[..],
+        b"RUN 12ab34cd 0 16 30 spread 401",
+        b"RUN 12ab34cd 0 16 30 spread 0",
+        b"RUN 12ab34cd 0 16 30 spread 250",
+        b"RUN 12ab34cd 0 16 30 unknown 400",
+        b"RUN 12ab34cd 0 16 31 spread 400",
+        b"RUN 12ab34cd 2 16 30 spread 400",
+        b"RUN 12ab34cd 0 16 30 spread 400 surplus",
+        b"COMPARE 12ab34cd 2 fwd",
+        b"COMPARE 12ab34cd 0",
+        b"COMPARE 12ab34cd 0 both",
+        b"COMPARE 12ab34ce 0 rev",
+    ] {
+        assert_eq!(parse_command(invalid, nonce), None);
+    }
+    let mut gate = CommandGate::new(nonce);
+    let mut bytes = b"COMPARE 12ab34cd 0 fwd\nSTOP\n".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::TrailingInput)
+    );
 }
