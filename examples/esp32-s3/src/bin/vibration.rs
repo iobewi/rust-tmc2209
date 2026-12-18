@@ -2,7 +2,7 @@
 #![no_main]
 #![forbid(unsafe_code)]
 
-// TMC-15 experimental chassis vibration bench; no production safety claim.
+// TMC-15/16 experimental chassis vibration bench; no production safety claim.
 use core::{
     fmt::{Debug, Write as _},
     panic::PanicInfo,
@@ -31,7 +31,10 @@ mod vibration_plan;
 use lsm6ds33::{
     AccelerometerOutput, AccelerometerScale, GyroscopeFullScale, GyroscopeOutput, Lsm6ds33,
 };
-use vibration_plan::{Command, CommandGate, GatePoll, Window, SAMPLE_COUNT};
+use vibration_plan::{
+    Command, CommandGate, CompareOrder, GatePoll, OperatingPoint, Window, COMPARE_COUNT,
+    SAMPLE_COUNT,
+};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -232,7 +235,7 @@ fn wait_for_command(console: &mut Console<'_>) -> Result<GatePoll, MotionError> 
     let challenge = Rng::new().random();
     let mut gate = CommandGate::new(challenge);
     info!(
-        "COMMAND_WAIT nonce={:08x}; BASE nonce | SWEEP nonce | RUN nonce node microsteps rpm; LF",
+        "COMMAND_WAIT nonce={:08x}; BASE/SWEEP nonce | RUN nonce node microsteps rpm [mode mA] | COMPARE nonce node fwd/rev; LF",
         challenge
     );
     for _ in 0..120_000 {
@@ -363,15 +366,19 @@ fn sample(
     Err(MotionError::SampleTiming)
 }
 
-fn capture(i2c: &mut I2c<'_, Blocking>, console: &mut Console<'_>) -> Result<Capture, MotionError> {
+fn capture(
+    i2c: &mut I2c<'_, Blocking>,
+    console: &mut Console<'_>,
+    count: u32,
+) -> Result<Capture, MotionError> {
     // Drop any pending pre-window pair, then consume data-ready pairs only.
     let _ = sample(i2c, console)?;
-    let mut window = Window::new();
+    let mut window = Window::with_limit(count).ok_or(MotionError::SampleTiming)?;
     let mut first = 0;
     let mut previous = 0;
     let mut min_gap = u64::MAX;
     let mut max_gap = 0;
-    for index in 0..SAMPLE_COUNT {
+    for index in 0..count {
         let (values, time) = sample(i2c, console)?;
         if index == 0 {
             first = time;
@@ -535,21 +542,54 @@ impl Bench<'_> {
     fn baseline(&mut self, stage: usize) -> bool {
         self.pins.inhibit();
         info!("BASELINE stage={}; drivers inhibited", stage);
-        finish_capture(stage, capture(&mut self.i2c, &mut self.console))
+        finish_capture(
+            stage,
+            capture(&mut self.i2c, &mut self.console, SAMPLE_COUNT),
+        )
     }
 
-    fn measure(&mut self, stage: usize, node: usize, microsteps: u16, milli_rpm: i64) -> bool {
+    fn measure(
+        &mut self,
+        stage: usize,
+        node: usize,
+        microsteps: u16,
+        milli_rpm: i64,
+        point: Option<OperatingPoint>,
+    ) -> bool {
         self.pins.inhibit();
         if let Err(error) = check_abort(&mut self.console) {
             return finish_capture(stage, Err(error));
         }
         check_nodes(&mut self.bus, self.addresses, stage);
         let address = self.addresses[node];
-        configure(
-            &mut self.bus,
-            address,
-            must("profile", vibration_plan::prepare(microsteps)),
-        );
+        let (profile, count) = match point {
+            Some(point) => (
+                must("profile", vibration_plan::prepare_point(microsteps, point)),
+                must(
+                    "sample count",
+                    vibration_plan::compare_sample_count(milli_rpm).ok_or(MotionError::SampleTiming),
+                ),
+            ),
+            None => (
+                must("profile", vibration_plan::prepare(microsteps)),
+                SAMPLE_COUNT,
+            ),
+        };
+        configure(&mut self.bus, address, profile);
+        if let Some(point) = point {
+            info!(
+                "POINT stage={} node={} mode={:?} requested_ma={} IRUN={} IHOLD={} run_upper_ua={} hold_upper_ua={} samples={}",
+                stage,
+                address.get(),
+                point.regulation,
+                point.current.milliamps(),
+                profile.run().code,
+                profile.hold().code,
+                profile.run().estimate.rms_upper_microamps.ceil(),
+                profile.hold().estimate.rms_upper_microamps.ceil(),
+                count
+            );
+        }
         let code = must("velocity", vibration_plan::velocity(microsteps, milli_rpm)).code();
         info!(
             "TRIAL stage={} node={} microsteps={} nominal_milli_rpm={} code={}",
@@ -575,7 +615,7 @@ impl Bench<'_> {
             check_abort(&mut self.console)?;
             self.pins.enable(node);
             wait_interruptible(&mut self.console, 500)?;
-            capture(&mut self.i2c, &mut self.console)
+            capture(&mut self.i2c, &mut self.console, count)
         })();
         // Local inhibition FIRST, including on STOP and sample failure.
         self.pins.inhibit();
@@ -605,11 +645,29 @@ impl Bench<'_> {
                 trial.node,
                 trial.microsteps,
                 vibration_plan::RPM_MILLI,
+                None,
             ) {
                 return false;
             }
         }
         self.baseline(21)
+    }
+
+    fn compare(&mut self, node: usize, order: CompareOrder) -> bool {
+        info!("COMPARE_BEGIN node={} order={:?} trials={}", node, order, COMPARE_COUNT);
+        if !self.baseline(0) {
+            return false;
+        }
+        for index in 0..COMPARE_COUNT {
+            let trial = must(
+                "compare trial",
+                vibration_plan::compare_trial(index, order).ok_or(MotionError::Clock),
+            );
+            if !self.measure(index + 1, node, 16, trial.milli_rpm, Some(trial.point)) {
+                return false;
+            }
+        }
+        self.baseline(COMPARE_COUNT + 1)
     }
 }
 
@@ -646,7 +704,7 @@ fn main() -> ! {
     )
     .with_tx(p.GPIO9)
     .with_rx(p.GPIO8);
-    info!("TMC-15 EXPERIMENTAL: vibrations, VACTUAL, explicit serial RUN/SWEEP");
+    info!("TMC-16 EXPERIMENTAL: vibrations, VACTUAL, explicit serial RUN/SWEEP/COMPARE");
     let monitor = Input::new(p.GPIO17, InputConfig::default().with_pull(Pull::None));
     let adapter = must("adapter", EspUart::new(uart, monitor, BOUNDS));
     let timing = adapter.timing();
@@ -695,11 +753,18 @@ fn main() -> ! {
                 let completed = match command {
                     Command::Baseline => bench.baseline(0),
                     Command::Sweep => bench.sweep(),
+                    Command::Compare { node, order } => bench.compare(node, order),
+                    Command::RunPoint {
+                        node,
+                        microsteps,
+                        milli_rpm,
+                        point,
+                    } => bench.measure(1, node, microsteps, milli_rpm, Some(point)),
                     Command::Run {
                         node,
                         microsteps,
                         milli_rpm,
-                    } => bench.measure(1, node, microsteps, milli_rpm),
+                    } => bench.measure(1, node, microsteps, milli_rpm, None),
                 };
                 bench.pins.inhibit();
                 if completed {
