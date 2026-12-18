@@ -743,7 +743,9 @@ fn tmc18_dynamic_command_is_strict_and_consumes_nonce() {
 
 #[test]
 fn tmc18_ramp_plan_is_bounded_symmetric_and_has_fixed_holds() {
-    use vibration_plan::{ramp_start_ok, ramp_step, RAMP_HOLD_US, RAMP_JITTER_US, RAMP_PERIOD_US, RAMP_RPM};
+    use vibration_plan::{
+        ramp_start_ok, ramp_step, RAMP_HOLD_US, RAMP_JITTER_US, RAMP_PERIOD_US, RAMP_RPM,
+    };
 
     assert_eq!(RAMP_RPM.len(), 31);
     assert_eq!(RAMP_JITTER_US, 1_000);
@@ -762,7 +764,14 @@ fn tmc18_ramp_plan_is_bounded_symmetric_and_has_fixed_holds() {
         let expected = 2 * index.min(30 - index) as i64;
         assert_eq!(rpm, expected);
         let (dwell, samples) = ramp_step(index).unwrap();
-        assert_eq!((dwell, samples), if index == 15 || index == 30 { (2_000_000, 512) } else { (200_000, 24) });
+        assert_eq!(
+            (dwell, samples),
+            if index == 15 || index == 30 {
+                (2_000_000, 512)
+            } else {
+                (200_000, 24)
+            }
+        );
         total_us += dwell;
         let code = velocity(16, 1000 * rpm).unwrap().code();
         let oracle = (rpm * 3200 * 16_777_216 + 360_000_000) / 720_000_000;
@@ -776,8 +785,14 @@ fn tmc18_ramp_plan_is_bounded_symmetric_and_has_fixed_holds() {
 #[test]
 fn tmc18_ramp_command_is_strict_and_consumes_nonce() {
     let nonce = 0x12ab34cd;
-    assert_eq!(parse_command(b"RAMP 12ab34cd 0", nonce), Some(Command::Ramp { node: 0 }));
-    assert_eq!(parse_command(b"RAMP 12ab34cd 1", nonce), Some(Command::Ramp { node: 1 }));
+    assert_eq!(
+        parse_command(b"RAMP 12ab34cd 0", nonce),
+        Some(Command::Ramp { node: 0 })
+    );
+    assert_eq!(
+        parse_command(b"RAMP 12ab34cd 1", nonce),
+        Some(Command::Ramp { node: 1 })
+    );
     for invalid in [
         b"RAMP 12ab34ce 0".as_slice(),
         b"RAMP 12ab34cd 2",
@@ -790,10 +805,19 @@ fn tmc18_ramp_command_is_strict_and_consumes_nonce() {
     }
     let mut gate = CommandGate::new(nonce);
     let mut bytes = b"RAMP 12ab34cd 0\nX".iter().copied();
-    assert_eq!(gate.poll(|| Ok::<_, ()>(bytes.next())), Ok(GatePoll::TrailingInput));
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::TrailingInput)
+    );
     let mut gate = CommandGate::new(nonce);
     let mut bytes = b"RAMP 12ab34cd 0\n".iter().copied();
-    assert_eq!(gate.poll(|| Ok::<_, ()>(bytes.next())), Ok(GatePoll::Ready(Command::Ramp { node: 0 })));
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::Ready(Command::Ramp { node: 0 }))
+    );
     let mut bytes = b"RAMP 12ab34cd 0\n".iter().copied();
-    assert_eq!(gate.poll(|| Ok::<_, ()>(bytes.next())), Ok(GatePoll::Pending));
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::Pending)
+    );
 }
