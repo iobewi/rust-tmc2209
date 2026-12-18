@@ -366,7 +366,7 @@ See [TMC-19 phase C](../../qualification/TMC-19.md). Both drivers
 remain independently inhibited and no motor operation is qualified.
 
 
-### TMC-19D — 230400 production candidate (not production qualified)
+### TMC-19D — 230400 IOBEWI functional reference (physical qualification blocked)
 
 - `uart-production`: short inhibited integration benchmark and probe
   at 230400; adds PROD_BOOT reset evidence.
@@ -381,4 +381,9 @@ remain independently inhibited and no motor operation is qualified.
 Production features force 230400 for integration/probe even when
 combined with other rate features. Only the explicit motion feature
 changes vibration's UART1 profile. Default remains unchanged.
-Follow [TMC-19 phase D](../../qualification/TMC-19.md) in order.
+Independent D-R1 functional PASS on 5df7f71: 20 warm and 10 cold starts,
+100000 primary endurance operations in 48.9 min, recovery, motion and STOP.
+Select the explicit production features for the IOBEWI reference; defaults
+remain unchanged. Physical D6 remains BLOCKED, IMU disturbance unresolved.
+Ensure VM/VIO ready before MCU initialization. See the
+[final report and limitations](../../qualification/TMC-19.md#final-report-and-closure--tmc-19d-r1).

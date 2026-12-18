@@ -2,7 +2,7 @@
 
 Independent, hardware-agnostic Rust driver for the Trinamic TMC2209 stepper motor driver.
 
-**Status:** TMC-00–11 independently software-qualified. Experimental ESP32-S3 adapter: TMC-12B nominal dialogue PASS (20/20 starts); physical transport guarantees remain unqualified. TMC-13 inhibited configuration PASS (5/5 starts, 260 application writes); TMC-14 observed motor motion; TMC-15/16 experimental vibration and operating-point comparisons completed (not a production qualification). TMC-17 acoustic investigation concluded; a startup position transient was observed and remains to be investigated. [TMC-18A](qualification/TMC-18.md) adds an experimental controlled STEP/DIR hold/release comparison; hardware qualification pending.
+**Status:** TMC-00–11 independently software-qualified. Experimental ESP32-S3 adapter: TMC-12B nominal dialogue PASS (20/20 starts); physical transport guarantees remain unqualified. TMC-13 inhibited configuration PASS (5/5 starts, 260 application writes); TMC-14 observed motor motion; TMC-15/16 experimental vibration and operating-point comparisons completed (not a production qualification). TMC-17 acoustic investigation concluded; [TMC-18](qualification/TMC-18.md) qualified functional velocity control, ramps, reversal and dual-motor commands, with mechanical reservations. [TMC-19D-R1](qualification/TMC-19.md#final-report-and-closure--tmc-19d-r1) passed functional qualification at 230400 baud (30 starts, 100000 primary endurance operations); this is the IOBEWI bench reference, not a physical production guarantee. Defaults remain unchanged.
 
 ## Design goals
 

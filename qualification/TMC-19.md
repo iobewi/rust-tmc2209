@@ -676,3 +676,53 @@ must latch Faulted; no automatic reset or retry.
    even on a functional PASS. Stop at first unexpected failure,
    preserve exact logs, no retry/fallback/retuning. Leave inhibited;
    no merge or production/default promotion by qualifier.
+
+## Final report and closure — TMC-19D-R1
+
+Independent qualification reported on 2026-12-18, candidate
+`5df7f71de201cfb298b57b921246adc07c00612f`, board_1 (ESP32-S3, two BTT TMC2209 V1.3).
+**Functional PASS; physical production envelope BLOCKED.**
+
+| Stage | Verdict | Evidence reported |
+| --- | --- | --- |
+| D1 | PASS | 116 debug/release tests, fmt, Clippy, RISC-V check/build, strict docs, Xtensa default and rate/production builds; R1 excludes the empty pair loop in soak. |
+| D2 warm | PASS | 20/20 starts, 200 samples and 20 pairs each, IFCNT +120 per node during benchmark. |
+| D2 cold | PASS | 10/10 TMC 12 V cycles with ESP connected; both initial_reset=Some(true), initial IFCNT=3, complete benchmark. |
+| D3 | PASS | 250 checkpoints, 50000 primary reads and 50000 verified writes; IFCNT 249 to 161 on both nodes (+168 modulo 256); 48.9 min, no errors, final records present. |
+| D4 | PASS | Absent node 2 read: 12 expected/4 received, fresh guard; budget fault, explicit recovery/reinitialization and complete benchmark; no write to absent node. |
+| D5 | PASS electrical | Both DUAL orders, STOP during 10/-10 rpm (M3bis), confirmed zero cleanup on both nodes, restart without reset; operator observed rotation. |
+| D6 | BLOCKED | No analyzer/fixture; physical timing, signal integrity, GPIO and FIFO guarantees not established. |
+
+D3 ran last. Its compact checkpoints attest firmware per-write checks,
+not independent per-frame measurements. Direct capture matched IDLab
+history with no reported lost console bytes. M3 was repeated with explicit
+operator authorization because the first STOP reached the final zero pair
+after IDLab latency, not during rotation.
+
+Median warm/cold IOIN read: 12.525 ms; verified write: 21.045 ms;
+verified pair: 42.092 ms. D5 median pair 42.206 ms, write-start skew
+21.158 ms. Compared with 19200 baud (218.949 ms pair), the pair is
+5.20 times faster. 460800 remains an experimental benchmark profile.
+
+### Maintainer decision
+
+230400 baud, full transcript mode, is the IOBEWI functional reference
+for this bench, selected explicitly using the production example
+features. No default baud, code, timing bounds or dependency changes
+are made by this documentation closure. Legacy profiles remain available.
+
+VM/VIO must be ready before MCU initialization; ESP-first power-up
+previously failed closed. D5 IMU peaks up to 3.15 g, including elevated
+peaks at zero-speed pairs, may reflect external impacts transmitted
+through the desk (operator reported possible chair contact); not proven.
+The TMC-18E IMU reservation remains. No mechanical synchronization,
+position or physical stop latency guarantee follows from these tests.
+
+The full transcript does not prove physical echo/reply separation,
+absence of compensated corruption or FIFO loss. Timing bounds remain
+hypotheses. Qualification covers one ambient-temperature bench, not
+electrical perturbation, real disconnection, temperature/supply envelope
+or industrial safety. D6 remains BLOCKED; functional closure does not
+waive it. Independent report and raw evidence were retained by the
+qualifier (100 SHA-256 entries reported); the maintainer has not
+independently accessed those raw captures.
