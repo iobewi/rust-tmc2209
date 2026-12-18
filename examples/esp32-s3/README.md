@@ -272,3 +272,14 @@ is checked between blocking calls and during capture. This is not a
 guaranteed physical stop latency. On failure inhibit before reporting;
 never replay an uncertain write. Local supervision and independent cutoff
 are mandatory. See [TMC-18](../../qualification/TMC-18.md).
+
+### TMC-18C — Stepped velocity ramps
+
+`RAMP <nonce> <0|1>` uses 31 verified VACTUAL updates, 0..30..0 rpm
+at 2 rpm per 200 ms nominal write-start interval; two 2 s holds at
+30 and 0 rpm. The same 300 mA internal-velocity profile stays enabled
+until the final zero hold. A missed deadline aborts; no catch-up writes.
+Capture 24 post-confirmation IMU samples per short step, 512 during each
+long hold; export compact RMS/peak-to-peak summaries and timestamps only
+after inhibition. UART writes are not sampled. See [TMC-18](../../qualification/TMC-18.md)
+for independent qualification, supervision and stop limitations.

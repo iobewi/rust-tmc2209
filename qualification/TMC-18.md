@@ -258,10 +258,108 @@ physical timing. No absolute rotor-position or acoustic/couple claims.
   physical motion. Do not claim physical transport timing, position
   retention or production safety. No firmware changes by qualifier.
 
-## Follow-up (not implemented in phase B)
+## TMC-18B result (independent report, ae71fd8)
 
-TMC-18C bounded acceleration/deceleration ramps, TMC-18D zero/reversal
-without release, TMC-18E two-node sequential UART update latency. No claim
-that VACTUAL integrates to an exact position. For CNC-like open-loop
-commanded position prefer STEP/DIR pulses; position validity is lost on
-release/missed steps/reset unless independently verified.
+PASS: five complete 12-write sessions, target IFCNT +12 modulo 256,
+peer counter unchanged, live IOIN ENN low and final ENN high. STOP
+confirmed four preceding writes plus explicit zero cleanup; subsequent
+DYNAMIC and legacy RUN passed. Verified writes took 109.4–109.6 ms.
+TSTEP at 5/10/20/30 rpm was 2811/1405/703/468, saturated at zero.
+Post-confirmation IMU windows showed repeatable vibrations: LEFT 20 rpm
+20.9–21.8 mg, 30 rpm 98.1–99.5 mg; RIGHT 20 rpm 26.5–26.9 mg, 30 rpm
+131.8 mg. Maintained zero and restart at 5 rpm were near the baseline.
+The 109 ms write and first 2.4–3.0 ms after confirmation were not sampled.
+No conclusion on absence of a short transient or physical rotor position.
+Source: operator-supplied independent TMC-18B report.
+
+## TMC-18C — Bounded stepped acceleration/deceleration
+
+Same vibration binary, profile and safety requirements as B. One motor at a
+time, same request (300 mA), 1/16, StealthChop2, no external STEP pulses.
+Command: RAMP <nonce> <0|1>, exact node token, no arbitrary velocities.
+Configure once inhibited (13 confirmed writes). Both ENN high at prompt
+and while configuring. Enable only the target, wait 500 ms, then read
+live IOIN and TSTEP before first velocity write.
+
+Fixed 31 VACTUAL values: 0, 2, 4, ..., 28, 30, 28, ..., 4, 2, 0 rpm.
+The signed code is the same validated conversion as B at every step.
+Nominal increment 2 rpm every 200000 us (10 rpm/s); index 15 (30 rpm) and
+index 30 (zero) instead hold for 2000000 us measured from write start.
+Total nominal write-start-to-end interval: 9800000 us. No restart,
+negative velocity, simultaneous dual-motor motion or automatic retry.
+The actual motor speed and acceleration are not measured.
+
+The 200 ms interval is between software write starts, not between
+completions. Each write uses B's 200 ms transaction budget. Wait
+interruptibly until previous actual start + its dwell; allow only
+0..1000 us lateness, checked again before the next write or final end.
+No catch-up or skipped steps. A missed deadline is an error: inhibit
+first, explicit confirmed zero only on a known Ready bus, then halt.
+Any uncertain bus failure inhibits and halts with no retry. STOP checked
+before/after bus calls, during IMU sampling and while waiting; on STOP
+inhibit first, then explicit zero cleanup if Ready, new nonce. The
+blocking adapter's physical response/stop latency is still unqualified.
+
+IMU after each verified write, same raw coherent reads and clipping/gap
+checks as A/B: 24 samples after each short step (~55 ms from first to last),
+512 after each long hold (~1.23 s). Capture drops pending pre-window pair.
+The write itself and time outside the window are **not sampled**; no
+continuous acquisition claim. Compact bounded records store per-axis
+mean-removed RMS (milli-LSB) and peak-to-peak raw LSB, timestamps and
+capture timing. Unlike A, no raw trace or sums exported, so independent
+recalculation of individual observed RMS values is not possible. Audit
+the shared integer RMS and compact conversion independently. Compare
+acceleration vs deceleration using the same short window lengths, not
+directly against B's longer steady windows without this limitation.
+Read live IOIN/TSTEP only before first write and at the two long holds,
+after capture, to avoid exceeding the 200 ms cadence. No console while
+enabled; all records exported after final inhibition. Normal path
+confirms zero at last step, holds two seconds without releasing, then
+inhibits both drivers.
+
+### TMC-18C independent qualification
+
+- Audit the differential since ae71fd8: unchanged core, adapter, locks,
+  other binaries, A trace and B command behavior. Run all standard root
+  checks and Xtensa fmt/tree/clippy/build for vibration only, image descriptor
+  and verified IDLab delivery. No manual/direct flash.
+- Independent oracle for ramp code conversion, 31 positive/nonnegative
+  commands with symmetric 2 rpm increments, long holds, budget, freshness,
+  no skip/retry, and deadline boundary (early rejected, target..target+1000
+  accepted, later rejected). Audit storage and compact RMS/peak arithmetic.
+- Startup inhibited and invalid RAMP node/nonce/extra fields rejected;
+  test trailing byte with BASE only. No actuation without explicit local
+  authorization for each command; no auto resend on missing output.
+- C1 LEFT and C2 RIGHT, one individually authorized RAMP each. Repeat
+  each once (C3/C4) only if authorized. Robot raised, wheels clear,
+  independent motor power cutoff accessible. Observe smooth rotation
+  and stop where possible. Do not equate the internal sequence with
+  measured speed or rotor displacement.
+- Expect CONFIG, RAMP_BEGIN, then after inhibition RAMP_IFCNT with target
+  +31 modulo 256 and peer unchanged, final diagnostics, 31 ordered
+  RAMP_STEP and six RAMP_VIB records each, RAMP_OBS points 0/1/2, RAMP_DONE,
+  VIBRATION_FINISHED and new COMMAND_WAIT. Check codes and start/confirmation
+  times (write <=200000 us), each next start in previous start + dwell
+  through +1000 us, actual final end_us similarly. Each first sample >=
+  confirmation and last sample < next write start (or end_us); count
+  24 or 512, gaps 1000..4000 us, duration within intersample bounds.
+  IOIN ENN=0, correct address, STEP/DIR/SPREAD=0 at all three observations.
+  TSTEP at 30 rpm consistent with B, saturated at zero; record differences
+  rather than claiming physical speed.
+- C5 individually authorized STOP during acceleration; expect local
+  inhibition, RAMP_CLEANUP code=0 confirmed, STOPPED, target delta equal
+  to confirmed count including cleanup and no peer delta, no RAMP_STEP,
+  RAMP_DONE or VIBRATION_FINISHED, COMMAND_ABORTED and fresh nonce.
+  C6 individually authorized RAMP after STOP (no reset). Legacy DYNAMIC
+  or RUN only if authorized. No energized fault injection. Audit overrun
+  and bus-error path; no measured emergency-stop guarantee.
+- Deliver independent result with actual cadence min/max, transactions,
+  comparative short-window vibration, long holds and limitations.
+  No modification or merge by qualifier.
+
+## Follow-up (not implemented in phase C)
+
+TMC-18D zero/reversal without release, TMC-18E two-node sequential UART
+update latency. No claim that VACTUAL integrates to an exact position.
+For CNC-like open-loop commanded position prefer STEP/DIR pulses; position
+validity is lost on release/missed steps/reset unless independently verified.

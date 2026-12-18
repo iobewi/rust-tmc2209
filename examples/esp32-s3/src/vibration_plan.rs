@@ -20,6 +20,29 @@ pub const COMPARE_COUNT: usize = 24;
 pub const DYNAMIC_RPM: [i64; 12] = [0, 5, 10, 20, 30, 20, 10, 5, 0, 5, 10, 0];
 pub const DYNAMIC_WRITE_BUDGET_US: u64 = 200_000;
 
+// 31 bounded commands; no reverse, no catch-up writes.
+pub const RAMP_RPM: [i64; 31] = [
+    0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 28, 26, 24, 22, 20, 18,
+    16, 14, 12, 10, 8, 6, 4, 2, 0,
+];
+pub const RAMP_PERIOD_US: u64 = 200_000;
+pub const RAMP_HOLD_US: u64 = 2_000_000;
+pub const RAMP_JITTER_US: u64 = 1_000;
+
+pub fn ramp_start_ok(target: u64, now: u64) -> bool {
+    now.checked_sub(target).is_some_and(|late| late <= RAMP_JITTER_US)
+}
+
+pub fn ramp_step(index: usize) -> Option<(u64, u32)> {
+    RAMP_RPM.get(index)?;
+    // Long holds allow more IMU samples and live diagnostic reads.
+    if index == 15 || index == RAMP_RPM.len() - 1 {
+        Some((RAMP_HOLD_US, 512))
+    } else {
+        Some((RAMP_PERIOD_US, 24))
+    }
+}
+
 pub fn prepare_dynamic() -> Result<PreparedConfig, ConfigError> {
     prepare_point(
         16,
@@ -345,6 +368,7 @@ impl Window {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
     Baseline,
+    Ramp { node: usize },
     Dynamic {
         node: usize,
     },
@@ -389,6 +413,14 @@ pub fn parse_command(line: &[u8], challenge: u32) -> Option<Command> {
     let command = match action {
         "BASE" => Command::Baseline,
         "SWEEP" => Command::Sweep,
+        "RAMP" => {
+            let node = match fields.next()? {
+                "0" => 0,
+                "1" => 1,
+                _ => return None,
+            };
+            Command::Ramp { node }
+        }
         "DYNAMIC" => {
             let node = match fields.next()? {
                 "0" => 0,

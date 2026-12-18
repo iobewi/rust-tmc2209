@@ -37,7 +37,7 @@ use session_trace::{crc32_update, Trace, TraceBuffer, TraceEvent, BLOCK_FRAMES};
 use vibration_plan::{
     AcousticProfile, Command, CommandGate, CompareOrder, GatePoll, OperatingPoint, SessionMode,
     Window, ACOUSTIC_POINT, COMPARE_COUNT, DYNAMIC_RPM, DYNAMIC_WRITE_BUDGET_US, SAMPLE_COUNT,
-    SESSION_HIGH_US, SESSION_PULSES, SESSION_RELEASE_SAMPLE, SESSION_SWITCH_SAMPLE,
+    RAMP_HOLD_US, RAMP_PERIOD_US, RAMP_RPM, SESSION_HIGH_US, SESSION_PULSES, SESSION_RELEASE_SAMPLE, SESSION_SWITCH_SAMPLE,
 };
 
 static SESSION_TRACE: TraceBuffer = TraceBuffer::new();
@@ -183,6 +183,7 @@ enum MotionError {
     SampleTiming,
     Clipping,
     PinState,
+    Schedule,
     Console,
 }
 
@@ -398,7 +399,11 @@ fn capture_inner(
 ) -> Result<Capture, MotionError> {
     // Drop any pending pre-window pair, then consume data-ready pairs only.
     let _ = sample(i2c, console)?;
-    let mut window = Window::with_limit(count).ok_or(MotionError::SampleTiming)?;
+    let mut window = if session.is_none() && (2..SAMPLE_COUNT).contains(&count) {
+        Window::new()
+    } else {
+        Window::with_limit(count).ok_or(MotionError::SampleTiming)?
+    };
     let mut first = 0;
     let mut previous = 0;
     let mut min_gap = u64::MAX;
@@ -664,6 +669,78 @@ struct DynamicRecord {
     capture: Capture,
     ioin: u32,
     tstep: u32,
+}
+
+// A compact record avoids keeping 31 full Capture structures on the stack.
+// RMS is calculated by the same integer oracle as WINDOW/VIB; peak-to-peak
+// retains the short-window excursion. These are summaries, not raw traces.
+struct RampRecord {
+    start_us: u64,
+    confirmed_us: u64,
+    first_us: u64,
+    duration_us: u32,
+    min_gap_us: u16,
+    max_gap_us: u16,
+    rms: [u32; 6],
+    peak_to_peak: [u16; 6],
+}
+
+impl RampRecord {
+    fn new(start_us: u64, confirmed_us: u64, capture: Capture) -> Result<Self, MotionError> {
+        let mut rms = [0; 6];
+        let mut peak_to_peak = [0; 6];
+        for ((rms, peak), axis) in rms.iter_mut().zip(&mut peak_to_peak).zip(capture.window.axes) {
+            *rms = axis.rms_milli_lsb(capture.window.count)
+                .and_then(|value| u32::try_from(value).ok()).ok_or(MotionError::SampleTiming)?;
+            *peak = u16::try_from(i32::from(axis.max) - i32::from(axis.min))
+                .map_err(|_| MotionError::SampleTiming)?;
+        }
+        Ok(Self {
+            start_us,
+            confirmed_us,
+            first_us: capture.first_us,
+            duration_us: u32::try_from(capture.duration_us).map_err(|_| MotionError::Clock)?,
+            min_gap_us: u16::try_from(capture.min_gap_us).map_err(|_| MotionError::Clock)?,
+            max_gap_us: u16::try_from(capture.max_gap_us).map_err(|_| MotionError::Clock)?,
+            rms,
+            peak_to_peak,
+        })
+    }
+}
+
+// Bounded, STOP-aware monotonic wait with no skipped/catch-up steps.
+fn ramp_wait(console: &mut Console<'_>, target: u64) -> Result<(), MotionError> {
+    let mut previous = now_us();
+    for _ in 0..30_000 {
+        check_abort(console)?;
+        let now = now_us();
+        if now < previous {
+            return Err(MotionError::Clock);
+        }
+        if now >= target {
+            return if vibration_plan::ramp_start_ok(target, now) {
+                Ok(())
+            } else {
+                Err(MotionError::Schedule)
+            };
+        }
+        previous = now;
+        wait_us(100)?;
+    }
+    Err(MotionError::PollBudget)
+}
+
+fn ramp_observe(bus: &mut Bus<EspUart<'_>>, console: &mut Console<'_>, address: Address) -> Result<(u32, u32), DynamicError> {
+    check_abort(console)?;
+    let ioin = bus.read::<Ioin>(address, dynamic_budget(now_us())?).map_err(DynamicError::Bus)?;
+    if ioin.enn() != 0 || ioin.step() != 0 || ioin.dir() != 0 || ioin.version() != 0x21
+        || ioin.spread_en() != 0 || (ioin.ms1() | (ioin.ms2() << 1)) != u32::from(address.get()) {
+        return Err(MotionError::PinState.into());
+    }
+    check_abort(console)?;
+    let tstep = bus.read::<Tstep>(address, dynamic_budget(now_us())?).map_err(DynamicError::Bus)?;
+    check_abort(console)?;
+    Ok((ioin.raw(), tstep.raw()))
 }
 
 fn dynamic_budget(start_us: u64) -> Result<Budget, MotionError> {
@@ -1052,6 +1129,123 @@ impl Bench<'_> {
         completed
     }
 
+    fn ramp(&mut self, node: usize) -> bool {
+        self.pins.inhibit();
+        if let Err(error) = check_abort(&mut self.console) {
+            return finish_capture(1, Err(error));
+        }
+        check_nodes(&mut self.bus, self.addresses, 0);
+        let address = self.addresses[node];
+        let peer = self.addresses[1 - node];
+        configure(&mut self.bus, address, must("ramp profile", vibration_plan::prepare_dynamic()));
+        check_nodes(&mut self.bus, self.addresses, 1);
+        let before = must("ramp IFCNT", self.bus.read::<Ifcnt>(address, budget())).count();
+        let peer_before = must("ramp peer IFCNT", self.bus.read::<Ifcnt>(peer, budget())).count();
+        let codes = RAMP_RPM.map(|rpm| must("ramp speed", vibration_plan::velocity(16, rpm * 1000)).code());
+        let words = codes.map(|code| must("ramp word", Vactual::from_write(0).and_then(|v| v.with_velocity(code))));
+        let zero = words[0];
+        let mut records: [Option<RampRecord>; RAMP_RPM.len()] = core::array::from_fn(|_| None);
+        let mut observations = [(0u32, 0u32); 3];
+        let mut confirmed = 0u32;
+        let mut end_us = 0;
+        info!("RAMP_BEGIN node={} writes={} period_us={} hold_us={}", node, RAMP_RPM.len(), RAMP_PERIOD_US, RAMP_HOLD_US);
+        let result: Result<(), DynamicError> = (|| {
+            check_abort(&mut self.console)?;
+            self.pins.enable(node);
+            wait_interruptible(&mut self.console, 500)?;
+            observations[0] = ramp_observe(&mut self.bus, &mut self.console, address)?;
+            let mut next_start = None;
+            for (index, (record, word)) in records.iter_mut().zip(words).enumerate() {
+                let (dwell_us, count) = vibration_plan::ramp_step(index).ok_or(MotionError::Schedule)?;
+                check_abort(&mut self.console)?;
+                let start_us = now_us();
+                if let Some(target) = next_start {
+                    if !vibration_plan::ramp_start_ok(target, start_us) {
+                        return Err(MotionError::Schedule.into());
+                    }
+                }
+                dynamic_write(&mut self.bus, address, word, start_us)?;
+                confirmed += 1;
+                let confirmed_us = now_us();
+                if confirmed_us.checked_sub(start_us).is_none_or(|elapsed| elapsed > DYNAMIC_WRITE_BUDGET_US) {
+                    return Err(MotionError::Clock.into());
+                }
+                check_abort(&mut self.console)?;
+                let capture = capture(&mut self.i2c, &mut self.console, count)?;
+                if capture.first_us < confirmed_us {
+                    return Err(MotionError::Clock.into());
+                }
+                *record = Some(RampRecord::new(start_us, confirmed_us, capture)?);
+                if index == 15 {
+                    observations[1] = ramp_observe(&mut self.bus, &mut self.console, address)?;
+                } else if index == RAMP_RPM.len() - 1 {
+                    observations[2] = ramp_observe(&mut self.bus, &mut self.console, address)?;
+                }
+                let target = start_us.checked_add(dwell_us).ok_or(MotionError::Clock)?;
+                ramp_wait(&mut self.console, target)?;
+                next_start = Some(target);
+            }
+            end_us = now_us();
+            let target = next_start.ok_or(MotionError::Schedule)?;
+            if !vibration_plan::ramp_start_ok(target, end_us) {
+                return Err(MotionError::Schedule.into());
+            }
+            check_abort(&mut self.console)?;
+            Ok(())
+        })();
+        // Always inhibit before cleanup, logging, or any diagnostic call.
+        self.pins.inhibit();
+        let completed = match result {
+            Ok(()) => true,
+            Err(DynamicError::Bus(error)) => {
+                error!("FAIL ramp bus node={} confirmed={} cause={:?}; drivers inhibited", node, confirmed, error);
+                halt();
+            }
+            Err(DynamicError::Motion(error)) => {
+                if self.bus.state() != State::Ready {
+                    error!("FAIL ramp state; drivers inhibited");
+                    halt();
+                }
+                must("ramp cleanup zero", dynamic_write(&mut self.bus, address, zero, now_us()));
+                confirmed += 1;
+                info!("RAMP_CLEANUP node={} code=0 confirmed; drivers inhibited", node);
+                match error {
+                    MotionError::Abort => {
+                        info!("STOPPED stage=1; drivers inhibited");
+                        false
+                    }
+                    other => {
+                        error!("FAIL ramp cause={:?}; drivers inhibited", other);
+                        halt();
+                    }
+                }
+            }
+        };
+        let after = must("ramp IFCNT", self.bus.read::<Ifcnt>(address, budget())).count();
+        let peer_after = must("ramp peer IFCNT", self.bus.read::<Ifcnt>(peer, budget())).count();
+        info!("RAMP_IFCNT node={} target={}->{} peer={}->{} confirmed={}", node, before, after, peer_before, peer_after, confirmed);
+        require("ramp write isolation", (after.wrapping_sub(before) & 0xff) == confirmed && peer_before == peer_after);
+        check_nodes(&mut self.bus, self.addresses, 2);
+        if completed {
+            require("ramp writes", confirmed == RAMP_RPM.len() as u32);
+            for (index, record) in records.into_iter().enumerate() {
+                let record = must("ramp record", record.ok_or(MotionError::SampleTiming));
+                let (_, count) = must("ramp step", vibration_plan::ramp_step(index).ok_or(MotionError::Schedule));
+                info!("RAMP_STEP index={} rpm={} code={} start_us={} confirmed_us={} first_us={} duration_us={} samples={} min_gap={} max_gap={}",
+                    index, RAMP_RPM[index], codes[index], record.start_us, record.confirmed_us, record.first_us,
+                    record.duration_us, count, record.min_gap_us, record.max_gap_us);
+                for (axis, (rms, peak)) in record.rms.into_iter().zip(record.peak_to_peak).enumerate() {
+                    info!("RAMP_VIB index={} axis={} rms_milli_lsb={} peak_to_peak={}", index, axis, rms, peak);
+                }
+            }
+            for (index, (ioin, tstep)) in observations.into_iter().enumerate() {
+                info!("RAMP_OBS point={} IOIN={:08x} TSTEP={:08x}", index, ioin, tstep);
+            }
+            info!("RAMP_DONE node={} writes={} final_code=0 end_us={}; drivers inhibited", node, confirmed, end_us);
+        }
+        completed
+    }
+
     fn sweep(&mut self) -> bool {
         if !self.baseline(0) {
             return false;
@@ -1184,6 +1378,7 @@ fn main() -> ! {
                 let completed = match command {
                     Command::Baseline => bench.baseline(0),
                     Command::Dynamic { node } => bench.dynamic(node),
+                    Command::Ramp { node } => bench.ramp(node),
                     Command::Session { node, mode } => bench.session(node, mode),
                     Command::Sweep => bench.sweep(),
                     Command::Compare { node, order } => bench.compare(node, order),
