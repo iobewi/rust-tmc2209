@@ -2,7 +2,8 @@
 mod uart_profile;
 
 use uart_profile::{
-    read_echo_headroom_us, BASELINE, FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US, TURBO, TURBO_MASTER_BIT_MAX_NS,
+    read_echo_headroom_us, BASELINE, FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US, TURBO,
+    TURBO_MASTER_BIT_MAX_NS,
 };
 
 #[test]
@@ -64,9 +65,24 @@ fn tmc19b_preserves_fixed_guards_and_needs_visibility_hypothesis() {
     assert_eq!(BASELINE.rx_visibility_min, 0);
     assert_eq!(FAST.rx_visibility_min, 0);
     assert_eq!(TURBO.rx_visibility_min, 64);
-    let no_visibility = uart_profile::Profile { rx_visibility_min: 0, ..TURBO };
-    assert_eq!(read_echo_headroom_us(no_visibility, TURBO_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US), None);
-    assert_eq!(read_echo_headroom_us(TURBO, TURBO_MASTER_BIT_MAX_NS, 12), Some(13));
-    assert_eq!(read_echo_headroom_us(TURBO, TURBO_MASTER_BIT_MAX_NS, 24), Some(1));
-    assert_eq!(read_echo_headroom_us(TURBO, TURBO_MASTER_BIT_MAX_NS, 25), None);
+    let no_visibility = uart_profile::Profile {
+        rx_visibility_min: 0,
+        ..TURBO
+    };
+    assert_eq!(
+        read_echo_headroom_us(no_visibility, TURBO_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US),
+        None
+    );
+    assert_eq!(
+        read_echo_headroom_us(TURBO, TURBO_MASTER_BIT_MAX_NS, 12),
+        Some(13)
+    );
+    assert_eq!(
+        read_echo_headroom_us(TURBO, TURBO_MASTER_BIT_MAX_NS, 24),
+        Some(1)
+    );
+    assert_eq!(
+        read_echo_headroom_us(TURBO, TURBO_MASTER_BIT_MAX_NS, 25),
+        None
+    );
 }

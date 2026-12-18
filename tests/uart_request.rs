@@ -15,7 +15,8 @@ mod uart_profile;
 use echo_capture::{snapshot_valid, Capture, Plan};
 use request::{visibility_valid, Request};
 use uart_profile::{
-    read_echo_headroom_us, BASELINE, FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US, TURBO, TURBO_MASTER_BIT_MAX_NS,
+    read_echo_headroom_us, BASELINE, FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US, TURBO,
+    TURBO_MASTER_BIT_MAX_NS,
 };
 
 #[test]
@@ -144,9 +145,15 @@ fn tmc19b_visibility_is_explicit_bounded_and_read_only() {
     assert_eq!(Request::Read.cutoff(0, TURBO.timing, 8, 7, 64), Some(440));
     assert_eq!(Request::Write.cutoff(0, TURBO.timing, 8, 7, 0), Some(4540));
     assert_eq!(Request::Write.cutoff(0, TURBO.timing, 8, 7, 64), Some(4540));
-    assert_eq!(Request::Read.cutoff(u64::MAX - 439, TURBO.timing, 8, 7, 64), None);
+    assert_eq!(
+        Request::Read.cutoff(u64::MAX - 439, TURBO.timing, 8, 7, 64),
+        None
+    );
     assert_eq!(Request::Read.cutoff(0, TURBO.timing, 8, 7, u64::MAX), None);
-    assert_eq!(read_echo_headroom_us(TURBO, TURBO_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US), Some(13));
+    assert_eq!(
+        read_echo_headroom_us(TURBO, TURBO_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US),
+        Some(13)
+    );
 }
 
 #[test]

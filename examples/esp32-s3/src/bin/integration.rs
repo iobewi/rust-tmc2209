@@ -135,7 +135,10 @@ fn main() -> ! {
             read_echo_headroom_us(PROFILE, TURBO_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US)
                 .ok_or("no window"),
         );
-        let write = must("write capture limit", PROFILE.timing.wire_window().ok_or("no window"));
+        let write = must(
+            "write capture limit",
+            PROFILE.timing.wire_window().ok_or("no window"),
+        );
         info!("RATE_MODEL read_slack_us={} write_capture_limit_us={} rx_visibility_min_us={}; hypothetical, not measured", read, write, PROFILE.rx_visibility_min);
     } else if cfg!(feature = "uart-57600") {
         let read = must(

@@ -52,5 +52,8 @@ impl Request {
 // Limit opt-in to at most eight receiver bit periods. This is a sanity
 // check, not evidence that the hardware actually provides the bound.
 pub(super) fn visibility_valid(master_bit_min: Tick, visibility: Tick) -> bool {
-    visibility == 0 || master_bit_min.checked_mul(8).is_some_and(|max| visibility <= max)
+    visibility == 0
+        || master_bit_min
+            .checked_mul(8)
+            .is_some_and(|max| visibility <= max)
 }
