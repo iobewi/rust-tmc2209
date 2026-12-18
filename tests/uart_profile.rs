@@ -68,10 +68,7 @@ fn tmc19b_r1_preserves_fixed_guards_without_visibility_hypothesis() {
         rx_visibility_min: 64,
         ..TURBO
     };
-    assert_eq!(
-        read_echo_headroom_us(TURBO, 8_750, FAST_OVERHEAD_US),
-        None
-    );
+    assert_eq!(read_echo_headroom_us(TURBO, 8_750, FAST_OVERHEAD_US), None);
     assert_eq!(
         read_echo_headroom_us(historical_visibility, 8_750, 12),
         Some(13)
