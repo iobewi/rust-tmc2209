@@ -35,8 +35,8 @@ use lsm6ds33::{
 };
 use session_trace::{crc32_update, Trace, TraceBuffer, TraceEvent, BLOCK_FRAMES};
 use vibration_plan::{
-    AcousticProfile, Command, CommandGate, CompareOrder, GatePoll, OperatingPoint, SessionMode,
-    Window, ACOUSTIC_POINT, COMPARE_COUNT, DYNAMIC_RPM, DYNAMIC_WRITE_BUDGET_US, RAMP_HOLD_US,
+    AcousticProfile, Command, CommandGate, CompareOrder, DualOrder, GatePoll, OperatingPoint, SessionMode,
+    Window, ACOUSTIC_POINT, COMPARE_COUNT, DYNAMIC_RPM, DYNAMIC_WRITE_BUDGET_US, DUAL_RPM, DUAL_SAMPLES, RAMP_HOLD_US,
     RAMP_PERIOD_US, RAMP_RPM, REVERSE_RPM, SAMPLE_COUNT, SESSION_HIGH_US, SESSION_PULSES,
     SESSION_RELEASE_SAMPLE, SESSION_SWITCH_SAMPLE,
 };
@@ -715,6 +715,12 @@ impl RampRecord {
     }
 }
 
+#[derive(Clone, Copy)]
+struct DualWriteStamp {
+    start_us: u64,
+    confirmed_us: u64,
+}
+
 // Bounded, STOP-aware monotonic wait with no skipped/catch-up steps.
 fn ramp_wait(console: &mut Console<'_>, target: u64) -> Result<(), MotionError> {
     let mut previous = now_us();
@@ -1319,6 +1325,197 @@ impl Bench<'_> {
         completed
     }
 
+    fn dual(&mut self, order: DualOrder) -> bool {
+        self.pins.inhibit();
+        if let Err(error) = check_abort(&mut self.console) {
+            return finish_capture(1, Err(error));
+        }
+        check_nodes(&mut self.bus, self.addresses, 0);
+        let addresses = self.addresses;
+        for address in addresses {
+            configure(
+                &mut self.bus,
+                address,
+                must("dual profile", vibration_plan::prepare_dynamic()),
+            );
+        }
+        check_nodes(&mut self.bus, addresses, 1);
+        let before = addresses.map(|address| {
+            must("dual IFCNT", self.bus.read::<Ifcnt>(address, budget())).count()
+        });
+        let codes = DUAL_RPM.map(|pair| {
+            pair.map(|rpm| must("dual speed", vibration_plan::velocity(16, rpm * 1000)).code())
+        });
+        let words = codes.map(|pair| {
+            pair.map(|code| {
+                must(
+                    "dual word",
+                    Vactual::from_write(0).and_then(|v| v.with_velocity(code)),
+                )
+            })
+        });
+        let zero = words[0][0];
+        let mut stamps = [[None::<DualWriteStamp>; 2]; DUAL_RPM.len()];
+        let mut records: [Option<RampRecord>; DUAL_RPM.len()] = core::array::from_fn(|_| None);
+        let mut observations = [[(0u32, 0u32); 2]; DUAL_RPM.len()];
+        let mut confirmed = [0u32; 2];
+        let mut end_us = 0;
+        info!(
+            "DUAL_BEGIN order={:?} pairs={} dwell_us={} samples={}",
+            order, DUAL_RPM.len(), RAMP_HOLD_US, DUAL_SAMPLES
+        );
+        let result: Result<(), DynamicError> = (|| {
+            check_abort(&mut self.console)?;
+            self.pins.enable(0);
+            check_abort(&mut self.console)?;
+            self.pins.enable(1);
+            wait_interruptible(&mut self.console, 500)?;
+            let mut next_start = None;
+            for (index, pair) in words.into_iter().enumerate() {
+                let mut pair_start = 0;
+                let mut pair_confirmed = 0;
+                for (slot, node) in order.nodes().into_iter().enumerate() {
+                    check_abort(&mut self.console)?;
+                    let start_us = now_us();
+                    if slot == 0 {
+                        pair_start = start_us;
+                        if let Some(target) = next_start {
+                            if !vibration_plan::ramp_start_ok(target, start_us) {
+                                return Err(MotionError::Schedule.into());
+                            }
+                        }
+                    } else if !vibration_plan::ramp_start_ok(pair_confirmed, start_us) {
+                        return Err(MotionError::Schedule.into());
+                    }
+                    dynamic_write(&mut self.bus, addresses[node], pair[node], start_us)?;
+                    confirmed[node] += 1;
+                    let confirmed_us = now_us();
+                    stamps[index][node] = Some(DualWriteStamp {
+                        start_us,
+                        confirmed_us,
+                    });
+                    if confirmed_us
+                        .checked_sub(start_us)
+                        .is_none_or(|elapsed| elapsed > DYNAMIC_WRITE_BUDGET_US)
+                    {
+                        return Err(MotionError::Clock.into());
+                    }
+                    pair_confirmed = confirmed_us;
+                    check_abort(&mut self.console)?;
+                }
+                let capture = capture(&mut self.i2c, &mut self.console, DUAL_SAMPLES)?;
+                if capture.first_us < pair_confirmed {
+                    return Err(MotionError::Clock.into());
+                }
+                records[index] = Some(RampRecord::new(pair_start, pair_confirmed, capture)?);
+                for (node, address) in addresses.into_iter().enumerate() {
+                    observations[index][node] =
+                        ramp_observe(&mut self.bus, &mut self.console, address)?;
+                }
+                let target = pair_start
+                    .checked_add(RAMP_HOLD_US)
+                    .ok_or(MotionError::Clock)?;
+                ramp_wait(&mut self.console, target)?;
+                next_start = Some(target);
+            }
+            end_us = now_us();
+            let target = next_start.ok_or(MotionError::Schedule)?;
+            if !vibration_plan::ramp_start_ok(target, end_us) {
+                return Err(MotionError::Schedule.into());
+            }
+            check_abort(&mut self.console)?;
+            Ok(())
+        })();
+        // Both bridges are inhibited before any logging or cleanup call.
+        self.pins.inhibit();
+        let completed = match result {
+            Ok(()) => true,
+            Err(DynamicError::Bus(error)) => {
+                error!(
+                    "FAIL dual bus confirmed={:?} cause={:?}; drivers inhibited",
+                    confirmed, error
+                );
+                halt();
+            }
+            Err(DynamicError::Motion(error)) => {
+                if self.bus.state() != State::Ready {
+                    error!("FAIL dual state; drivers inhibited");
+                    halt();
+                }
+                // A failed cleanup halts: both bridges are already inhibited.
+                for node in order.nodes() {
+                    must(
+                        "dual cleanup zero",
+                        dynamic_write(&mut self.bus, addresses[node], zero, now_us()),
+                    );
+                    confirmed[node] += 1;
+                    info!("DUAL_CLEANUP node={} code=0 confirmed; drivers inhibited", node);
+                }
+                match error {
+                    MotionError::Abort => {
+                        info!("STOPPED stage=1; drivers inhibited");
+                        false
+                    }
+                    other => {
+                        error!("FAIL dual cause={:?}; drivers inhibited", other);
+                        halt();
+                    }
+                }
+            }
+        };
+        for (node, address) in addresses.into_iter().enumerate() {
+            let after = must("dual IFCNT", self.bus.read::<Ifcnt>(address, budget())).count();
+            info!(
+                "DUAL_IFCNT node={} before={} after={} confirmed={}",
+                node, before[node], after, confirmed[node]
+            );
+            require(
+                "dual write count",
+                (after.wrapping_sub(before[node]) & 0xff) == confirmed[node],
+            );
+        }
+        check_nodes(&mut self.bus, addresses, 2);
+        // Keep confirmed write timestamps even for an interrupted pair.
+        // On STOP the cleanup writes are counted separately, not replayed.
+        for (index, pair) in stamps.into_iter().enumerate() {
+            for node in order.nodes() {
+                if let Some(stamp) = pair[node] {
+                    info!(
+                        "DUAL_WRITE index={} node={} rpm={} code={} start_us={} confirmed_us={}",
+                        index, node, DUAL_RPM[index][node], codes[index][node],
+                        stamp.start_us, stamp.confirmed_us
+                    );
+                }
+            }
+        }
+        if completed {
+            require("dual writes", confirmed == [DUAL_RPM.len() as u32; 2]);
+            for (index, record) in records.into_iter().enumerate() {
+                let record = must("dual record", record.ok_or(MotionError::SampleTiming));
+                info!("DUAL_PAIR index={} start_us={} confirmed_us={} first_us={} duration_us={} samples={} min_gap={} max_gap={}",
+                    index, record.start_us, record.confirmed_us, record.first_us,
+                    record.duration_us, DUAL_SAMPLES, record.min_gap_us, record.max_gap_us);
+                for (axis, (rms, peak)) in record.rms.into_iter().zip(record.peak_to_peak).enumerate() {
+                    info!(
+                        "DUAL_VIB index={} axis={} rms_milli_lsb={} peak_to_peak={}",
+                        index, axis, rms, peak
+                    );
+                }
+                for (node, (ioin, tstep)) in observations[index].into_iter().enumerate() {
+                    info!(
+                        "DUAL_OBS index={} node={} IOIN={:08x} TSTEP={:08x}",
+                        index, node, ioin, tstep
+                    );
+                }
+            }
+            info!(
+                "DUAL_DONE pairs={} final_code=0/0 end_us={}; drivers inhibited",
+                DUAL_RPM.len(), end_us
+            );
+        }
+        completed
+    }
+
     fn sweep(&mut self) -> bool {
         if !self.baseline(0) {
             return false;
@@ -1450,6 +1647,7 @@ fn main() -> ! {
             GatePoll::Ready(command) => {
                 let completed = match command {
                     Command::Baseline => bench.baseline(0),
+                    Command::Dual { order } => bench.dual(order),
                     Command::Dynamic { node } => bench.dynamic(node),
                     Command::Ramp { node } => {
                         bench.ramp(node, "RAMP", RAMP_RPM, vibration_plan::ramp_step)

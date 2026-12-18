@@ -295,3 +295,16 @@ and five live diagnostic observations are exported only after
 inhibition; no samples during writes. No real-time stop or mechanical
 position guarantee. Explicit local authorization and independent cutoff
 required for each trial. See [TMC-18](../../qualification/TMC-18.md).
+
+### TMC-18E — Differential velocity and sequential bus latency
+
+`DUAL <nonce> <lr|rl>` runs nine bounded left/right velocity pairs,
+up to +/-10 rpm, with explicit zero plateaus before sign reversals.
+Both drivers stay enabled until final zero hold, with 1/16 StealthChop2
+and requested 300 mA. The selected order is used for both writes in every
+pair; 2 s nominal per pair, 256 IMU samples after both confirmations.
+Logs report individual write timestamps and both nodes' IOIN/TSTEP.
+The bus is sequential, not synchronous; no sampling during writes.
+STOP inhibits both before confirmed zero cleanup on a Ready bus only.
+No replay on uncertain bus error. Local supervision and independent
+cutoff required. See [TMC-18](../../qualification/TMC-18.md).

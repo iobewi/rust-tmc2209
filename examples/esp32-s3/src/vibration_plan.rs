@@ -57,6 +57,35 @@ pub fn reverse_step(index: usize) -> Option<(u64, u32)> {
     }
 }
 
+// Fixed differential commands, with a full zero plateau before sign changes.
+pub const DUAL_RPM: [[i64; 2]; 9] = [
+    [0, 0],
+    [10, 10],
+    [10, 5],
+    [5, 10],
+    [0, 0],
+    [10, -10],
+    [0, 0],
+    [-10, 10],
+    [0, 0],
+];
+pub const DUAL_SAMPLES: u32 = 256;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DualOrder {
+    LeftFirst,
+    RightFirst,
+}
+
+impl DualOrder {
+    pub const fn nodes(self) -> [usize; 2] {
+        match self {
+            Self::LeftFirst => [0, 1],
+            Self::RightFirst => [1, 0],
+        }
+    }
+}
+
 pub fn prepare_dynamic() -> Result<PreparedConfig, ConfigError> {
     prepare_point(
         16,
@@ -382,6 +411,7 @@ impl Window {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
     Baseline,
+    Dual { order: DualOrder },
     Ramp {
         node: usize,
     },
@@ -432,6 +462,13 @@ pub fn parse_command(line: &[u8], challenge: u32) -> Option<Command> {
     let command = match action {
         "BASE" => Command::Baseline,
         "SWEEP" => Command::Sweep,
+        "DUAL" => Command::Dual {
+            order: match fields.next()? {
+                "lr" => DualOrder::LeftFirst,
+                "rl" => DualOrder::RightFirst,
+                _ => return None,
+            },
+        },
         "RAMP" | "REVERSE" => {
             let node = match fields.next()? {
                 "0" => 0,

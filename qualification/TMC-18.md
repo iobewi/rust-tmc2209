@@ -444,8 +444,101 @@ restrictions remain applicable.
   No claim of absence of lost steps or measured physical reversal/stop
   latency. Report software/console/sensor and visual evidence separately.
 
-## Follow-up (not implemented in phase D)
+### Independent TMC-18D result (2026-12-18)
 
-TMC-18E two-node sequential UART update latency. No claim that VACTUAL integrates to an exact position.
+PASS on 5da0683. 96 host tests, Xtensa build and verified IDLab delivery.
+Three complete reversals (D1/D2/D4), 21 confirmed writes on target, peer
+unchanged; central zero held 2000030..2000100 us before negative write.
+TSTEP magnitude 1405 in either direction, saturated at zero. D3 STOP
+during negative hold: 16 writes plus one confirmed cleanup, modulo IFCNT
+wrap; D4 restart and D5 RAMP regression passed. IMU windows at +/-10 rpm
+and zero near baseline (8.45..8.91 mg). No visual direction confirmation,
+no samples during writes, no mechanical position or physical stop claim.
+
+## TMC-18E — Two-node differential velocity update latency
+
+`DUAL <nonce> <lr|rl>` executes nine fixed velocity pairs (left/right rpm):
+0/0, 10/10, 10/5, 5/10, 0/0, 10/-10, 0/0, -10/10, 0/0.
+An extra zero pair between opposite-sign pairs prevents direct reversal.
+Each pair contains one confirmed write to each node, even if unchanged.
+The order is fixed throughout the session, either LEFT then RIGHT (lr)
+or RIGHT then LEFT (rl). These are discrete low-speed commands, not a
+continuous ramp. Both drivers use the same prepared profile as B-D:
+requested 300 mA StealthChop2, 1/16 interpolated, GCONF e0, CHOPCONF
+14030053, PWMCONF c10d0024, IRUN 8 / IHOLD 3. Both configurations are
+applied while inhibited, with VACTUAL=0, then both enabled; STEP/DIR low.
+No synchronized enable/disable or simultaneous UART writes claim.
+
+Nine 2 s plateaus, 18 s nominal from first pair write-start to final
+end, excluding initial setup and settling. First write start at previous
+actual pair start + 2000000 us (lateness 0..1000 us); second write starts
+within 0..1000 us of first confirmation. Both use a separate 200000 us
+software transaction budget with no retries. No missed-deadline catch-up.
+After the second confirmation capture 256 IMU samples, then observe
+IOIN/TSTEP of each node; the rest of the dwell is interruptible. The
+IMU is not sampled during the two writes. Record start and confirmation
+timestamps for both writes, then report first-to-second start skew,
+confirmation skew and total pair latency independently; these are
+software observations, not the physical actuation timestamps.
+All records are bounded in memory and exported only after inhibition.
+No raw samples/sums; no independent recomputation of individual RMS.
+On normal completion both zeros are confirmed and held to final end.
+
+On STOP or non-bus fault inhibit both drivers first. On Ready bus only,
+issue one explicit confirmed zero to each node in the selected order;
+if a cleanup fails, halt without attempting another write. STOP can
+interrupt between the two writes (partial pair); count each accepted
+write independently, including cleanup. Confirmed normal write timestamps
+are exported even on STOP, but no DUAL_PAIR/VIB/OBS/DONE/FINISHED.
+Any bus error/uncertainty inhibits both and halts with no retry or further
+traffic. STOP checked before and after each blocking call and throughout
+capture/wait; no hard physical stop or simultaneous inhibition guarantee.
+Independent motor power cutoff mandatory. No unattended operation.
+
+### TMC-18E independent qualification
+
+- Audit differential against 5da0683: unchanged library, adapter, locks,
+  CI and other example commands. Run standard Cargo checks at root
+  (locked debug/release, fmt, clippy, RISC-V, docs) and example fmt, tree,
+  clippy/build --release --locked --bin vibration, flashable descriptor,
+  verified delivery through IDLab only. Do not modify candidate.
+- Independent plan/command/encoding oracle, strict lr/rl, exact signed
+  codes 0, 373, 746, -746; check full zero pairs, order, no duplicates
+  except intentional repeated commands, entrywise counters and STOP/error
+  paths even between two writes. Verify timing, bounded storage and
+  summary arithmetic. Invalid commands and stale nonce rejected; trailing
+  byte test with BASE only; no automatic resend.
+- E1 DUAL lr, E2 DUAL rl, individually authorized, robot raised and
+  secured, both wheels clear, independent cutoff accessible. Each
+  completed command: DUAL_IFCNT +9 modulo 256 per node; 18 DUAL_WRITE
+  records ordered by pair and selected node order, 9 DUAL_PAIR, 54
+  DUAL_VIB, 18 DUAL_OBS, DUAL_DONE, VIBRATION_FINISHED, fresh nonce.
+  Check expected code/order, individual write duration <=200000 us,
+  second start within first confirmation..+1000 us; each next pair
+  start within previous first start +2000000..2001000 us, final end
+  similarly. IMU begins after second confirmation, ends before next
+  pair start/end, 256 samples with C/D gap and duration rules. At each
+  observation both IOIN ENN=0, STEP/DIR/SPREAD=0, correct address;
+  TSTEP saturated at zero, ~2811 at 5 rpm, ~1405 at +/-10 rpm. Final
+  diagnostics ENN high and no faults. Report pair start skew,
+  confirmation skew and total pair duration min/median/max for both
+  orders. No claim that these equal mechanical synchronization.
+- E3 individually authorized DUAL lr and STOP during a nonzero pair
+  (e.g. 10/-10); verify both inhibited, one cleanup zero per node,
+  STOPPED, DUAL_IFCNT delta equals per-node DUAL_WRITE count plus one,
+  no completed pair summaries/DONE/FINISHED, COMMAND_ABORTED and
+  fresh nonce. A partial write pair is allowed, but do not claim to
+  have observed it unless captured. No retries or energized fault
+  injection. E4 individually authorized DUAL rl after STOP, no reset.
+  E5 individually authorized REVERSE on one node for regression/peer
+  isolation. Record visual observations only if supplied.
+- Preserve logs, hashes and oracle; report software/electrical/IMU
+  findings separately from physical direction, motion and stop timing.
+  Do not merge. No physical transport, absolute position, current or
+  production safety qualification.
+
+## Functional campaign limits
+
+No claim that VACTUAL integrates to an exact position.
 For CNC-like open-loop commanded position prefer STEP/DIR pulses; position
 validity is lost on release/missed steps/reset unless independently verified.

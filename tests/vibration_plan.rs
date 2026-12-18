@@ -897,3 +897,78 @@ fn tmc18_reverse_command_is_strict_and_consumes_nonce() {
         Ok(GatePoll::Pending)
     );
 }
+
+#[test]
+fn tmc18_dual_plan_is_bounded_and_sign_changes_pass_through_zero() {
+    use vibration_plan::{DualOrder, DUAL_RPM, DUAL_SAMPLES, RAMP_HOLD_US};
+
+    assert_eq!(
+        DUAL_RPM,
+        [[0, 0], [10, 10], [10, 5], [5, 10], [0, 0], [10, -10], [0, 0], [-10, 10], [0, 0]]
+    );
+    assert_eq!(DUAL_SAMPLES, 256);
+    assert_eq!(RAMP_HOLD_US * DUAL_RPM.len() as u64, 18_000_000);
+    assert_eq!(DualOrder::LeftFirst.nodes(), [0, 1]);
+    assert_eq!(DualOrder::RightFirst.nodes(), [1, 0]);
+    for node in 0..2 {
+        let mut previous = 0;
+        for pair in DUAL_RPM {
+            let rpm = pair[node];
+            assert!(rpm.abs() <= 10);
+            assert!(rpm * previous >= 0);
+            let code = velocity(16, rpm * 1000).unwrap().code();
+            let expected = match rpm {
+                0 => 0,
+                5 => 373,
+                10 => 746,
+                -10 => -746,
+                _ => unreachable!(),
+            };
+            assert_eq!(code, expected);
+            previous = rpm;
+        }
+        assert_eq!(previous, 0);
+    }
+}
+
+#[test]
+fn tmc18_dual_command_is_strict_and_consumes_nonce() {
+    use vibration_plan::DualOrder;
+
+    let nonce = 0x12ab34cd;
+    assert_eq!(
+        parse_command(b"DUAL 12ab34cd lr", nonce),
+        Some(Command::Dual { order: DualOrder::LeftFirst })
+    );
+    assert_eq!(
+        parse_command(b"DUAL 12ab34cd rl", nonce),
+        Some(Command::Dual { order: DualOrder::RightFirst })
+    );
+    for invalid in [
+        b"DUAL 12ab34ce lr".as_slice(),
+        b"DUAL 12ab34cd LR",
+        b"DUAL 12ab34cd 0",
+        b"DUAL 12ab34cd",
+        b"DUAL 12ab34cd lr 10",
+        b"DUAL 12ab34cd lr rl",
+    ] {
+        assert_eq!(parse_command(invalid, nonce), None);
+    }
+    let mut gate = CommandGate::new(nonce);
+    let mut bytes = b"DUAL 12ab34cd lr\nX".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::TrailingInput)
+    );
+    let mut gate = CommandGate::new(nonce);
+    let mut bytes = b"DUAL 12ab34cd rl\n".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::Ready(Command::Dual { order: DualOrder::RightFirst }))
+    );
+    let mut bytes = b"DUAL 12ab34cd lr\n".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::Pending)
+    );
+}
