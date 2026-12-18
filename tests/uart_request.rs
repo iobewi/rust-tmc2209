@@ -150,7 +150,14 @@ fn tmc19b_visibility_is_explicit_bounded_and_read_only() {
     );
     assert_eq!(Request::Read.cutoff(0, TURBO.timing, 8, 7, u64::MAX), None);
     assert_eq!(
-        read_echo_headroom_us(uart_profile::Profile { rx_visibility_min: 64, ..TURBO }, 8_750, FAST_OVERHEAD_US),
+        read_echo_headroom_us(
+            uart_profile::Profile {
+                rx_visibility_min: 64,
+                ..TURBO
+            },
+            8_750,
+            FAST_OVERHEAD_US
+        ),
         Some(13)
     );
 }

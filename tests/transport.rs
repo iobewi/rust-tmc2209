@@ -340,11 +340,17 @@ fn transcript_exact_length_prefix_and_completion_boundary() {
             assert_eq!(result, Ok(()));
             assert_eq!(reply, raw[4..]);
         } else {
-            assert_eq!(result, Err(if count > 13 {
-                Error::InvalidCount
-            } else {
-                Error::TranscriptLength { expected: 12, received: count }
-            }));
+            assert_eq!(
+                result,
+                Err(if count > 13 {
+                    Error::InvalidCount
+                } else {
+                    Error::TranscriptLength {
+                        expected: 12,
+                        received: count,
+                    }
+                })
+            );
             assert_eq!(reply, [0xaa; 8]);
         }
     }
@@ -358,7 +364,10 @@ fn transcript_exact_length_prefix_and_completion_boundary() {
     let mut reply = [0xaa; 8];
     assert_eq!(
         transport.transcript(&request, &mut reply, 10, 20, 30, limit()),
-        Err(Error::EchoMismatch { expected: 5, received: 4 })
+        Err(Error::EchoMismatch {
+            expected: 5,
+            received: 4
+        })
     );
     assert_eq!(reply, [0xaa; 8]);
 }
@@ -366,15 +375,49 @@ fn transcript_exact_length_prefix_and_completion_boundary() {
 #[test]
 fn transcript_never_accepts_early_unsupported_or_unbounded_completion() {
     let mut t = Transport::new(Fake::default());
-    assert_eq!(t.transcript(&[5; 8], &mut [], 10, 20, 30, limit()), Err(Error::TranscriptUnavailable));
-    assert_eq!(t.verify_echo(Echo::Transcript, &[5; 8], limit()), Err(Error::TranscriptUnavailable));
-    assert_eq!(t.transcript(&[5; 8], &mut [], 20, 10, 30, limit()), Err(Error::InvalidInterval));
-    let mut t = Transport::new(Fake { transcript_count: Some(8), ..Fake::default() });
-    assert_eq!(t.transcript(&[5; 8], &mut [], 10, 20, 30, limit()), Err(Error::InvalidTimestamp));
-    let mut t = Transport::new(Fake { zero: true, ..Fake::default() });
-    assert_eq!(t.transcript(&[5; 8], &mut [], 10, 20, 30, limit()), Err(Error::PollBudget));
-    let mut t = Transport::new(Fake { zero: true, step: 100, ..Fake::default() });
-    assert_eq!(t.transcript(&[5; 8], &mut [], 10, 20, 30, limit()), Err(Error::Deadline));
-    let mut t = Transport::new(Fake { fault: true, ..Fake::default() });
-    assert_eq!(t.transcript(&[5; 8], &mut [], 10, 20, 30, limit()), Err(Error::Adapter("framing")));
+    assert_eq!(
+        t.transcript(&[5; 8], &mut [], 10, 20, 30, limit()),
+        Err(Error::TranscriptUnavailable)
+    );
+    assert_eq!(
+        t.verify_echo(Echo::Transcript, &[5; 8], limit()),
+        Err(Error::TranscriptUnavailable)
+    );
+    assert_eq!(
+        t.transcript(&[5; 8], &mut [], 20, 10, 30, limit()),
+        Err(Error::InvalidInterval)
+    );
+    let mut t = Transport::new(Fake {
+        transcript_count: Some(8),
+        ..Fake::default()
+    });
+    assert_eq!(
+        t.transcript(&[5; 8], &mut [], 10, 20, 30, limit()),
+        Err(Error::InvalidTimestamp)
+    );
+    let mut t = Transport::new(Fake {
+        zero: true,
+        ..Fake::default()
+    });
+    assert_eq!(
+        t.transcript(&[5; 8], &mut [], 10, 20, 30, limit()),
+        Err(Error::PollBudget)
+    );
+    let mut t = Transport::new(Fake {
+        zero: true,
+        step: 100,
+        ..Fake::default()
+    });
+    assert_eq!(
+        t.transcript(&[5; 8], &mut [], 10, 20, 30, limit()),
+        Err(Error::Deadline)
+    );
+    let mut t = Transport::new(Fake {
+        fault: true,
+        ..Fake::default()
+    });
+    assert_eq!(
+        t.transcript(&[5; 8], &mut [], 10, 20, 30, limit()),
+        Err(Error::Adapter("framing"))
+    );
 }

@@ -355,7 +355,9 @@ impl<U: Uart> Transport<U> {
         let mut guard = Guard::new(&mut self.uart, limit);
         loop {
             guard.before(&mut self.uart)?;
-            let result = self.uart.try_transcript(from, idle_through, delivery_through, &mut bytes);
+            let result = self
+                .uart
+                .try_transcript(from, idle_through, delivery_through, &mut bytes);
             let now = guard.observe(&mut self.uart)?;
             match result.map_err(Error::Adapter)? {
                 TranscriptEvent::Pending => {}
@@ -372,7 +374,10 @@ impl<U: Uart> Transport<U> {
                     }
                     for (&wanted, &received) in request.iter().zip(&bytes[..request.len()]) {
                         if received != wanted {
-                            return Err(Error::EchoMismatch { expected: wanted, received });
+                            return Err(Error::EchoMismatch {
+                                expected: wanted,
+                                received,
+                            });
                         }
                     }
                     reply.copy_from_slice(&bytes[request.len()..expected]);

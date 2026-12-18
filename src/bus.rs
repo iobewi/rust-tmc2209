@@ -805,7 +805,11 @@ impl<U: Uart> Bus<U> {
                 .ok_or(BusError::Timing)?;
             let limit = session.limit(session.budget.deadline)?;
             let mut response = [0; 8];
-            let reply = if expected.is_some() { &mut response[..] } else { &mut response[..0] };
+            let reply = if expected.is_some() {
+                &mut response[..]
+            } else {
+                &mut response[..0]
+            };
             self.transport
                 .transcript(frame, reply, wire, idle_end, recovery, limit)
                 .map_err(Self::transport_error)?;
@@ -1290,10 +1294,15 @@ mod verified_tests {
             if let Some((register, fault)) = self.transcript_fault {
                 if self.last_request[2] == register {
                     match fault {
-                        0 => { raw.remove(0); }
+                        0 => {
+                            raw.remove(0);
+                        }
                         1 => raw.push(0xaa),
                         2 => raw[0] ^= 1,
-                        3 => { let last = raw.len() - 1; raw[last] ^= 1; }
+                        3 => {
+                            let last = raw.len() - 1;
+                            raw[last] ^= 1;
+                        }
                         4 => return Err(()),
                         _ => unreachable!(),
                     }
@@ -1353,7 +1362,8 @@ mod verified_tests {
         bus.echo = Echo::Transcript;
         let address = Address::new(0).unwrap();
         bus.initialize(budget()).unwrap();
-        bus.write(address, Gconf::from_write(0x101).unwrap(), budget()).unwrap();
+        bus.write(address, Gconf::from_write(0x101).unwrap(), budget())
+            .unwrap();
         assert_eq!(bus.read::<Gconf>(address, budget()).unwrap().raw(), 0x101);
         assert_eq!(bus.state(), State::Ready);
         let model = bus.transport.into_inner();
@@ -1390,12 +1400,18 @@ mod verified_tests {
             bus.initialize(budget()).unwrap();
             let address = Address::new(0).unwrap();
             let value = Gconf::from_write(0x101).unwrap();
-            assert!(matches!(bus.write(address, value, budget()), Err(BusError::UncertainWrite(_))));
+            assert!(matches!(
+                bus.write(address, value, budget()),
+                Err(BusError::UncertainWrite(_))
+            ));
             assert_eq!(bus.state(), State::Recovering);
             assert_eq!(bus.shadow(address, 0).unwrap().accepted, None);
             assert!(bus.write(address, value, budget()).is_err());
             let model = bus.transport.into_inner();
-            assert_eq!(model.frames.iter().filter(|frame| frame.1 == 0x80).count(), 1);
+            assert_eq!(
+                model.frames.iter().filter(|frame| frame.1 == 0x80).count(),
+                1
+            );
         }
     }
 

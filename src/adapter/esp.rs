@@ -332,15 +332,15 @@ impl Uart for EspUart<'_> {
             return Err(EspError::StaleTxDone);
         }
         if !self.transcript {
-        self.cutoff = request
-            .cutoff(
-                Self::clock(),
-                self.bounds.timing,
-                self.bounds.master_bit_min,
-                self.bounds.slave_bit_min,
-                self.rx_visibility_min,
-            )
-            .ok_or(EspError::Clock)?;
+            self.cutoff = request
+                .cutoff(
+                    Self::clock(),
+                    self.bounds.timing,
+                    self.bounds.master_bit_min,
+                    self.bounds.slave_bit_min,
+                    self.rx_visibility_min,
+                )
+                .ok_or(EspError::Clock)?;
         }
         self.tx_len = bytes.len();
         // Mark potential effects before invoking the HAL.
