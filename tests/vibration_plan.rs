@@ -1,3 +1,5 @@
+#[path = "../examples/esp32-s3/src/session_trace.rs"]
+mod session_trace;
 #[path = "../examples/esp32-s3/src/vibration_plan.rs"]
 mod vibration_plan;
 
@@ -501,5 +503,488 @@ fn tmc17_phase_c_extends_only_left_reference_listen() {
     assert_eq!(
         gate.poll(|| Ok::<_, ()>(bytes.next())),
         Ok(GatePoll::TrailingInput)
+    );
+}
+
+#[test]
+fn tmc18_session_commands_are_strict_and_one_shot() {
+    use vibration_plan::SessionMode;
+
+    let nonce = 0x12ab34cd;
+    for (node, mode, token) in [
+        (0, SessionMode::Hold, "hold"),
+        (1, SessionMode::Release, "release"),
+    ] {
+        assert_eq!(
+            parse_command(format!("SESSION 12ab34cd {node} {token}").as_bytes(), nonce),
+            Some(Command::Session { node, mode })
+        );
+    }
+    for line in [
+        b"SESSION 12ab34ce 0 hold".as_slice(),
+        b"SESSION 12ab34cd 2 hold",
+        b"SESSION 12ab34cd +0 hold",
+        b"SESSION 12ab34cd 0 HOLD",
+        b"SESSION 12ab34cd 0",
+        b"SESSION 12ab34cd 0 release 803",
+    ] {
+        assert_eq!(parse_command(line, nonce), None);
+    }
+    let mut gate = CommandGate::new(nonce);
+    let mut bytes = b"SESSION 12ab34cd 0 hold\nX".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::TrailingInput)
+    );
+    let mut gate = CommandGate::new(nonce);
+    let mut bytes = b"SESSION 12ab34cd 0 hold\n".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::Ready(Command::Session {
+            node: 0,
+            mode: SessionMode::Hold
+        }))
+    );
+    let mut replay = b"SESSION 12ab34cd 0 hold\n".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(replay.next())),
+        Ok(GatePoll::Pending)
+    );
+}
+
+#[test]
+fn tmc18_session_profile_and_ramp_are_fixed() {
+    use vibration_plan::{
+        prepare_session, session_period_us, SESSION_HIGH_US, SESSION_PULSES,
+        SESSION_RELEASE_SAMPLE, SESSION_SWITCH_SAMPLE,
+    };
+
+    let profile = prepare_session().unwrap();
+    assert_eq!(profile.gconf().raw(), 0x1c0);
+    assert_eq!(profile.chopconf().raw(), 0x14030053);
+    assert_eq!(profile.pwmconf().raw(), 0xc10d0024);
+    assert_eq!(profile.run().code, 8);
+    assert_eq!(profile.hold().code, 3);
+    assert_eq!(SESSION_PULSES, 803);
+    assert_eq!(SESSION_RELEASE_SAMPLE, SAMPLE_COUNT / 4);
+    assert_eq!(SESSION_SWITCH_SAMPLE, 3 * SAMPLE_COUNT / 4);
+    assert_eq!(
+        SESSION_SWITCH_SAMPLE - SESSION_RELEASE_SAMPLE,
+        SAMPLE_COUNT / 2
+    );
+    assert_eq!(session_period_us(0), 3750);
+    assert_eq!(session_period_us(128), 1875);
+    assert_eq!(session_period_us(SESSION_PULSES), 3750);
+    for index in 0..SESSION_PULSES {
+        let period = session_period_us(index);
+        assert!((1875..=3750).contains(&period));
+        assert!(period > SESSION_HIGH_US);
+        assert_eq!(period, session_period_us(SESSION_PULSES - 1 - index));
+        if index < 128 {
+            assert!(period >= session_period_us(index + 1));
+        }
+    }
+}
+
+#[test]
+fn tmc18_trace_preserves_all_frames_and_event_brackets() {
+    use session_trace::{crc32_update, TraceBuffer, TraceEvent, BLOCK_FRAMES, FRAME_BYTES};
+    use vibration_plan::{SESSION_RELEASE_SAMPLE, SESSION_SWITCH_SAMPLE};
+
+    let buffer = TraceBuffer::new();
+    let origin = 9_000_000_000;
+    let mut trace = buffer.begin(origin).unwrap();
+    assert!(buffer.begin(origin).is_none());
+    assert_eq!(trace.origin_us(), origin);
+    assert_eq!(trace.count(), 0);
+    assert!(trace.frame(0).is_none());
+    let mut expected = Vec::new();
+    for index in 0..SAMPLE_COUNT {
+        let stamp = origin + u64::from(index) * 2_404 + 10;
+        if index == SESSION_RELEASE_SAMPLE || index == SESSION_SWITCH_SAMPLE {
+            assert!(trace.record_event(TraceEvent {
+                index,
+                before_us: stamp - 100,
+                after_us: stamp - 90,
+                enn_before: index == SESSION_SWITCH_SAMPLE,
+                enn_after: index == SESSION_RELEASE_SAMPLE,
+            }));
+        }
+        let values = [i16::MIN, -1, 0, 1, index as i16, i16::MAX];
+        assert!(trace.push(stamp, values));
+        expected.extend_from_slice(&(stamp as u32).wrapping_sub(origin as u32).to_le_bytes());
+        for value in values {
+            expected.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+    assert!(trace.complete());
+    assert_eq!(trace.count(), SAMPLE_COUNT);
+    assert!(trace.frame(SAMPLE_COUNT).is_none());
+    assert!(!trace.push(origin + 9_000_000, [0; 6]));
+    let events = trace.events();
+    assert_eq!(events[0].unwrap().index, SESSION_RELEASE_SAMPLE);
+    assert_eq!(events[1].unwrap().index, SESSION_SWITCH_SAMPLE);
+    let mut data = Vec::new();
+    for index in 0..SAMPLE_COUNT {
+        data.extend_from_slice(&trace.frame(index).unwrap());
+    }
+    assert_eq!(data, expected);
+    assert_eq!(data.len(), SAMPLE_COUNT as usize * FRAME_BYTES);
+    let streamed = data
+        .chunks(BLOCK_FRAMES as usize * FRAME_BYTES)
+        .fold(!0, crc32_update);
+    assert_eq!(streamed, crc32_update(!0, &expected));
+    assert_eq!(!crc32_update(!0, b"123456789"), 0xcbf4_3926);
+    drop(trace);
+    // Previous session bytes cannot be read from a new incomplete lease.
+    let mut next = buffer.begin(0).unwrap();
+    assert!(!next.complete());
+    assert!(next.frame(0).is_none());
+    assert!(next.push(1, [0; 6]));
+    assert_eq!(
+        next.frame(0).unwrap(),
+        [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    );
+}
+
+#[test]
+fn tmc18_trace_rejects_bad_time_and_missing_or_duplicate_markers() {
+    use session_trace::{TraceBuffer, TraceEvent};
+    use vibration_plan::SESSION_RELEASE_SAMPLE;
+
+    let buffer = TraceBuffer::new();
+    let mut trace = buffer.begin(100).unwrap();
+    assert!(!trace.push(99, [0; 6]));
+    assert!(!trace.push(100 + u64::from(u32::MAX) + 1, [0; 6]));
+    assert!(trace.push(100, [0; 6]));
+    assert!(!trace.push(100, [0; 6]));
+    for index in 1..SESSION_RELEASE_SAMPLE {
+        assert!(trace.push(100 + u64::from(index) * 2_400, [0; 6]));
+    }
+    let stamp = 100 + u64::from(SESSION_RELEASE_SAMPLE) * 2_400;
+    assert!(!trace.push(stamp, [0; 6]));
+    let mut event = TraceEvent {
+        index: SESSION_RELEASE_SAMPLE,
+        before_us: stamp - 100,
+        after_us: stamp - 110,
+        enn_before: false,
+        enn_after: false,
+    };
+    assert!(!trace.record_event(event));
+    event.before_us = stamp - 2_401;
+    assert!(!trace.record_event(event));
+    event.before_us = stamp - 100;
+    event.after_us = stamp + 1;
+    assert!(trace.record_event(event));
+    assert!(!trace.record_event(event));
+    assert!(!trace.push(stamp, [0; 6]));
+    assert!(trace.push(stamp + 2, [0; 6]));
+    assert!(!trace.complete());
+}
+
+#[test]
+fn tmc18_dynamic_plan_is_fixed_and_stops_before_and_after_restart() {
+    use vibration_plan::{prepare_dynamic, DYNAMIC_RPM, DYNAMIC_WRITE_BUDGET_US};
+
+    assert_eq!(DYNAMIC_RPM, [0, 5, 10, 20, 30, 20, 10, 5, 0, 5, 10, 0]);
+    assert_eq!(DYNAMIC_WRITE_BUDGET_US, 200_000);
+    let config = prepare_dynamic().unwrap();
+    assert_eq!(config.gconf().raw(), 0xe0);
+    assert_eq!(config.chopconf().raw(), 0x14030053);
+    assert_eq!(config.pwmconf().raw(), 0xc10d0024);
+    assert_eq!(config.run().code, 8);
+    assert_eq!(config.hold().code, 3);
+    let codes = DYNAMIC_RPM.map(|rpm| velocity(16, rpm * 1000).unwrap().code());
+    assert_eq!(
+        codes,
+        [0, 373, 746, 1491, 2237, 1491, 746, 373, 0, 373, 746, 0]
+    );
+}
+
+#[test]
+fn tmc18_dynamic_command_is_strict_and_consumes_nonce() {
+    let nonce = 0x12ab34cd;
+    assert_eq!(
+        parse_command(b"DYNAMIC 12ab34cd 0", nonce),
+        Some(Command::Dynamic { node: 0 })
+    );
+    assert_eq!(
+        parse_command(b"DYNAMIC 12ab34cd 1", nonce),
+        Some(Command::Dynamic { node: 1 })
+    );
+    for invalid in [
+        b"DYNAMIC 12ab34ce 0".as_slice(),
+        b"DYNAMIC 12ab34cd 2",
+        b"DYNAMIC 12ab34cd -1",
+        b"DYNAMIC 12ab34cd +0",
+        b"DYNAMIC 12ab34cd 0 30",
+        b"DYNAMIC 12ab34cd",
+    ] {
+        assert_eq!(parse_command(invalid, nonce), None);
+    }
+    let mut gate = CommandGate::new(nonce);
+    let mut bytes = b"DYNAMIC 12ab34cd 0\nX".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::TrailingInput)
+    );
+    let mut gate = CommandGate::new(nonce);
+    let mut bytes = b"DYNAMIC 12ab34cd 0\n".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::Ready(Command::Dynamic { node: 0 }))
+    );
+    let mut bytes = b"DYNAMIC 12ab34cd 0\n".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::Pending)
+    );
+}
+
+#[test]
+fn tmc18_ramp_plan_is_bounded_symmetric_and_has_fixed_holds() {
+    use vibration_plan::{
+        ramp_start_ok, ramp_step, RAMP_HOLD_US, RAMP_JITTER_US, RAMP_PERIOD_US, RAMP_RPM,
+    };
+
+    assert_eq!(RAMP_RPM.len(), 31);
+    assert_eq!(RAMP_JITTER_US, 1_000);
+    assert!(!ramp_start_ok(200_000, 199_999));
+    assert!(ramp_start_ok(200_000, 200_000));
+    assert!(ramp_start_ok(200_000, 201_000));
+    assert!(!ramp_start_ok(200_000, 201_001));
+    assert!(!ramp_start_ok(u64::MAX, 0));
+    assert_eq!(RAMP_PERIOD_US, 200_000);
+    assert_eq!(RAMP_HOLD_US, 2_000_000);
+    assert_eq!(RAMP_RPM[0], 0);
+    assert_eq!(RAMP_RPM[15], 30);
+    assert_eq!(RAMP_RPM[30], 0);
+    let mut total_us = 0;
+    for (index, rpm) in RAMP_RPM.into_iter().enumerate() {
+        let expected = 2 * index.min(30 - index) as i64;
+        assert_eq!(rpm, expected);
+        let (dwell, samples) = ramp_step(index).unwrap();
+        assert_eq!(
+            (dwell, samples),
+            if index == 15 || index == 30 {
+                (2_000_000, 512)
+            } else {
+                (200_000, 24)
+            }
+        );
+        total_us += dwell;
+        let code = velocity(16, 1000 * rpm).unwrap().code();
+        let oracle = (rpm * 3200 * 16_777_216 + 360_000_000) / 720_000_000;
+        assert_eq!(i64::from(code), oracle);
+    }
+    assert_eq!(total_us, 9_800_000);
+    assert!(ramp_step(31).is_none());
+    assert!(ramp_step(usize::MAX).is_none());
+}
+
+#[test]
+fn tmc18_ramp_command_is_strict_and_consumes_nonce() {
+    let nonce = 0x12ab34cd;
+    assert_eq!(
+        parse_command(b"RAMP 12ab34cd 0", nonce),
+        Some(Command::Ramp { node: 0 })
+    );
+    assert_eq!(
+        parse_command(b"RAMP 12ab34cd 1", nonce),
+        Some(Command::Ramp { node: 1 })
+    );
+    for invalid in [
+        b"RAMP 12ab34ce 0".as_slice(),
+        b"RAMP 12ab34cd 2",
+        b"RAMP 12ab34cd +0",
+        b"RAMP 12ab34cd -1",
+        b"RAMP 12ab34cd 0 30",
+        b"RAMP 12ab34cd",
+    ] {
+        assert_eq!(parse_command(invalid, nonce), None);
+    }
+    let mut gate = CommandGate::new(nonce);
+    let mut bytes = b"RAMP 12ab34cd 0\nX".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::TrailingInput)
+    );
+    let mut gate = CommandGate::new(nonce);
+    let mut bytes = b"RAMP 12ab34cd 0\n".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::Ready(Command::Ramp { node: 0 }))
+    );
+    let mut bytes = b"RAMP 12ab34cd 0\n".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::Pending)
+    );
+}
+
+#[test]
+fn tmc18_reverse_plan_crosses_zero_with_fixed_holds_and_signed_words() {
+    use rust_tmc2209::registers::Vactual;
+    use vibration_plan::{reverse_step, REVERSE_RPM};
+
+    assert_eq!(
+        REVERSE_RPM,
+        [0, 2, 4, 6, 8, 10, 8, 6, 4, 2, 0, -2, -4, -6, -8, -10, -8, -6, -4, -2, 0]
+    );
+    let mut total_us = 0;
+    for (index, rpm) in REVERSE_RPM.into_iter().enumerate() {
+        let (dwell, samples) = reverse_step(index).unwrap();
+        assert_eq!(
+            (dwell, samples),
+            if matches!(index, 5 | 10 | 15 | 20) {
+                (2_000_000, 512)
+            } else {
+                (200_000, 24)
+            }
+        );
+        total_us += dwell;
+        if index != 0 {
+            assert_eq!((rpm - REVERSE_RPM[index - 1]).abs(), 2);
+        }
+        let magnitude = (rpm.abs() * 3200 * 16_777_216 + 360_000_000) / 720_000_000;
+        let expected = (magnitude * rpm.signum()) as i32;
+        let code = velocity(16, 1000 * rpm).unwrap().code();
+        assert_eq!(code, expected);
+        let word = Vactual::from_write(0).unwrap().with_velocity(code).unwrap();
+        assert_eq!(word.raw(), (expected as u32) & 0x00ff_ffff);
+    }
+    assert_eq!(total_us, 11_400_000);
+    assert!(reverse_step(21).is_none());
+    assert!(reverse_step(usize::MAX).is_none());
+}
+
+#[test]
+fn tmc18_reverse_command_is_strict_and_consumes_nonce() {
+    let nonce = 0x12ab34cd;
+    assert_eq!(
+        parse_command(b"REVERSE 12ab34cd 0", nonce),
+        Some(Command::Reverse { node: 0 })
+    );
+    assert_eq!(
+        parse_command(b"REVERSE 12ab34cd 1", nonce),
+        Some(Command::Reverse { node: 1 })
+    );
+    for invalid in [
+        b"REVERSE 12ab34ce 0".as_slice(),
+        b"REVERSE 12ab34cd 2",
+        b"REVERSE 12ab34cd +0",
+        b"REVERSE 12ab34cd -1",
+        b"REVERSE 12ab34cd 0 -10",
+        b"REVERSE 12ab34cd",
+    ] {
+        assert_eq!(parse_command(invalid, nonce), None);
+    }
+    let mut gate = CommandGate::new(nonce);
+    let mut bytes = b"REVERSE 12ab34cd 0\nX".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::TrailingInput)
+    );
+    let mut gate = CommandGate::new(nonce);
+    let mut bytes = b"REVERSE 12ab34cd 0\n".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::Ready(Command::Reverse { node: 0 }))
+    );
+    let mut bytes = b"REVERSE 12ab34cd 0\n".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::Pending)
+    );
+}
+
+#[test]
+fn tmc18_dual_plan_is_bounded_and_sign_changes_pass_through_zero() {
+    use vibration_plan::{DualOrder, DUAL_RPM, DUAL_SAMPLES, RAMP_HOLD_US};
+
+    assert_eq!(
+        DUAL_RPM,
+        [
+            [0, 0],
+            [10, 10],
+            [10, 5],
+            [5, 10],
+            [0, 0],
+            [10, -10],
+            [0, 0],
+            [-10, 10],
+            [0, 0]
+        ]
+    );
+    assert_eq!(DUAL_SAMPLES, 256);
+    assert_eq!(RAMP_HOLD_US * DUAL_RPM.len() as u64, 18_000_000);
+    assert_eq!(DualOrder::LeftFirst.nodes(), [0, 1]);
+    assert_eq!(DualOrder::RightFirst.nodes(), [1, 0]);
+    for node in 0..2 {
+        let mut previous = 0;
+        for pair in DUAL_RPM {
+            let rpm = pair[node];
+            assert!(rpm.abs() <= 10);
+            assert!(rpm * previous >= 0);
+            let code = velocity(16, rpm * 1000).unwrap().code();
+            let expected = match rpm {
+                0 => 0,
+                5 => 373,
+                10 => 746,
+                -10 => -746,
+                _ => unreachable!(),
+            };
+            assert_eq!(code, expected);
+            previous = rpm;
+        }
+        assert_eq!(previous, 0);
+    }
+}
+
+#[test]
+fn tmc18_dual_command_is_strict_and_consumes_nonce() {
+    use vibration_plan::DualOrder;
+
+    let nonce = 0x12ab34cd;
+    assert_eq!(
+        parse_command(b"DUAL 12ab34cd lr", nonce),
+        Some(Command::Dual {
+            order: DualOrder::LeftFirst
+        })
+    );
+    assert_eq!(
+        parse_command(b"DUAL 12ab34cd rl", nonce),
+        Some(Command::Dual {
+            order: DualOrder::RightFirst
+        })
+    );
+    for invalid in [
+        b"DUAL 12ab34ce lr".as_slice(),
+        b"DUAL 12ab34cd LR",
+        b"DUAL 12ab34cd 0",
+        b"DUAL 12ab34cd",
+        b"DUAL 12ab34cd lr 10",
+        b"DUAL 12ab34cd lr rl",
+    ] {
+        assert_eq!(parse_command(invalid, nonce), None);
+    }
+    let mut gate = CommandGate::new(nonce);
+    let mut bytes = b"DUAL 12ab34cd lr\nX".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::TrailingInput)
+    );
+    let mut gate = CommandGate::new(nonce);
+    let mut bytes = b"DUAL 12ab34cd rl\n".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::Ready(Command::Dual {
+            order: DualOrder::RightFirst
+        }))
+    );
+    let mut bytes = b"DUAL 12ab34cd lr\n".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::Pending)
     );
 }

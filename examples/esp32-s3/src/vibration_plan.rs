@@ -1,4 +1,4 @@
-//! Host-testable TMC-15/16/17 comparison plans and integer vibration statistics.
+//! Host-testable TMC-15/16/17/18 comparison plans and integer vibration statistics.
 use rust_tmc2209::{
     config::{ChopperMode, ConfigError, MotionMode, MotorConfig, PreparedConfig},
     helpers::{
@@ -14,6 +14,124 @@ pub const SAMPLE_COUNT: u32 = 1024;
 pub const RPM_MILLI: i64 = 30_000;
 pub const MAX_SAMPLE_COUNT: u32 = 6_000;
 pub const COMPARE_COUNT: usize = 24;
+
+// Fixed positive-speed plateaus, including a stationary hold and restart.
+// Deliberate discrete updates, not a continuous acceleration ramp.
+pub const DYNAMIC_RPM: [i64; 12] = [0, 5, 10, 20, 30, 20, 10, 5, 0, 5, 10, 0];
+pub const DYNAMIC_WRITE_BUDGET_US: u64 = 200_000;
+
+// 31 bounded commands; no reverse, no catch-up writes.
+pub const RAMP_RPM: [i64; 31] = [
+    0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30, 28, 26, 24, 22, 20, 18, 16, 14, 12,
+    10, 8, 6, 4, 2, 0,
+];
+// Both signs are exercised with an explicit stationary hold between them.
+pub const REVERSE_RPM: [i64; 21] = [
+    0, 2, 4, 6, 8, 10, 8, 6, 4, 2, 0, -2, -4, -6, -8, -10, -8, -6, -4, -2, 0,
+];
+pub const RAMP_PERIOD_US: u64 = 200_000;
+pub const RAMP_HOLD_US: u64 = 2_000_000;
+pub const RAMP_JITTER_US: u64 = 1_000;
+
+pub fn ramp_start_ok(target: u64, now: u64) -> bool {
+    now.checked_sub(target)
+        .is_some_and(|late| late <= RAMP_JITTER_US)
+}
+
+pub fn ramp_step(index: usize) -> Option<(u64, u32)> {
+    RAMP_RPM.get(index)?;
+    // Long holds allow more IMU samples and live diagnostic reads.
+    if index == 15 || index == RAMP_RPM.len() - 1 {
+        Some((RAMP_HOLD_US, 512))
+    } else {
+        Some((RAMP_PERIOD_US, 24))
+    }
+}
+
+pub fn reverse_step(index: usize) -> Option<(u64, u32)> {
+    REVERSE_RPM.get(index)?;
+    if matches!(index, 5 | 10 | 15 | 20) {
+        Some((RAMP_HOLD_US, 512))
+    } else {
+        Some((RAMP_PERIOD_US, 24))
+    }
+}
+
+// Fixed differential commands, with a full zero plateau before sign changes.
+pub const DUAL_RPM: [[i64; 2]; 9] = [
+    [0, 0],
+    [10, 10],
+    [10, 5],
+    [5, 10],
+    [0, 0],
+    [10, -10],
+    [0, 0],
+    [-10, 10],
+    [0, 0],
+];
+pub const DUAL_SAMPLES: u32 = 256;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DualOrder {
+    LeftFirst,
+    RightFirst,
+}
+
+impl DualOrder {
+    pub const fn nodes(self) -> [usize; 2] {
+        match self {
+            Self::LeftFirst => [0, 1],
+            Self::RightFirst => [1, 0],
+        }
+    }
+}
+
+pub fn prepare_dynamic() -> Result<PreparedConfig, ConfigError> {
+    prepare_point(
+        16,
+        OperatingPoint {
+            regulation: Regulation::Stealth,
+            current: RunCurrent::Ma300,
+        },
+    )
+}
+
+// Non-integral electrical cycle: the rotor stops at an arbitrary microstep.
+pub const SESSION_PULSES: u32 = 803;
+pub const SESSION_HIGH_US: u32 = 5;
+// Keep 512 sample intervals between interventions, with 256 samples
+// before release and 256 from re-enable onward.
+pub const SESSION_RELEASE_SAMPLE: u32 = SAMPLE_COUNT / 4;
+pub const SESSION_SWITCH_SAMPLE: u32 = 3 * SAMPLE_COUNT / 4;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SessionMode {
+    Hold,
+    Release,
+}
+
+pub fn session_period_us(index: u32) -> u32 {
+    if index >= SESSION_PULSES {
+        return 3_750;
+    }
+    let distance = index.min(SESSION_PULSES - 1 - index).min(128);
+    3_750 - 1_875 * distance / 128
+}
+
+pub fn prepare_session() -> Result<PreparedConfig, ConfigError> {
+    prepare_with_chopconf(
+        16,
+        OperatingPoint {
+            regulation: Regulation::Stealth,
+            current: RunCurrent::Ma300,
+        },
+        AcousticProfile::Reference.chopconf(),
+        MotionMode::StepDir {
+            double_edge: false,
+            filter: true,
+        },
+    )
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Trial {
@@ -110,7 +228,12 @@ pub fn acoustic_sample_count(milli_rpm: i64, profile: AcousticProfile) -> Option
 }
 
 pub fn prepare_acoustic(profile: AcousticProfile) -> Result<PreparedConfig, ConfigError> {
-    prepare_with_chopconf(16, ACOUSTIC_POINT, profile.chopconf())
+    prepare_with_chopconf(
+        16,
+        ACOUSTIC_POINT,
+        profile.chopconf(),
+        MotionMode::InternalVelocity,
+    )
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -167,13 +290,19 @@ pub fn prepare_point(
     microsteps: u16,
     point: OperatingPoint,
 ) -> Result<PreparedConfig, ConfigError> {
-    prepare_with_chopconf(microsteps, point, AcousticProfile::Reference.chopconf())
+    prepare_with_chopconf(
+        microsteps,
+        point,
+        AcousticProfile::Reference.chopconf(),
+        MotionMode::InternalVelocity,
+    )
 }
 
 fn prepare_with_chopconf(
     microsteps: u16,
     point: OperatingPoint,
     chopconf: u32,
+    motion: MotionMode,
 ) -> Result<PreparedConfig, ConfigError> {
     let requested = point.current.milliamps() * 1_000;
     MotorConfig {
@@ -192,7 +321,7 @@ fn prepare_with_chopconf(
             },
             Regulation::Spread => ChopperMode::SpreadCycle,
         },
-        motion: MotionMode::InternalVelocity,
+        motion,
         powerdown_min_microseconds: 50_000,
         hold_delay_min_microseconds: 25_000,
         chopconf: Chopconf::from_write(chopconf)?,
@@ -282,6 +411,22 @@ impl Window {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
     Baseline,
+    Dual {
+        order: DualOrder,
+    },
+    Ramp {
+        node: usize,
+    },
+    Reverse {
+        node: usize,
+    },
+    Dynamic {
+        node: usize,
+    },
+    Session {
+        node: usize,
+        mode: SessionMode,
+    },
     Sweep,
     Compare {
         node: usize,
@@ -319,6 +464,46 @@ pub fn parse_command(line: &[u8], challenge: u32) -> Option<Command> {
     let command = match action {
         "BASE" => Command::Baseline,
         "SWEEP" => Command::Sweep,
+        "DUAL" => Command::Dual {
+            order: match fields.next()? {
+                "lr" => DualOrder::LeftFirst,
+                "rl" => DualOrder::RightFirst,
+                _ => return None,
+            },
+        },
+        "RAMP" | "REVERSE" => {
+            let node = match fields.next()? {
+                "0" => 0,
+                "1" => 1,
+                _ => return None,
+            };
+            if action == "RAMP" {
+                Command::Ramp { node }
+            } else {
+                Command::Reverse { node }
+            }
+        }
+        "DYNAMIC" => {
+            let node = match fields.next()? {
+                "0" => 0,
+                "1" => 1,
+                _ => return None,
+            };
+            Command::Dynamic { node }
+        }
+        "SESSION" => {
+            let node = match fields.next()? {
+                "0" => 0,
+                "1" => 1,
+                _ => return None,
+            };
+            let mode = match fields.next()? {
+                "hold" => SessionMode::Hold,
+                "release" => SessionMode::Release,
+                _ => return None,
+            };
+            Command::Session { node, mode }
+        }
         "COMPARE" => {
             let node = fields.next()?.parse::<usize>().ok()?;
             if node > 1 {

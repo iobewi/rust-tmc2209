@@ -240,3 +240,78 @@ The vibration bench deliberately drops ENN before and after velocity
 writes and reconfigures at each trial; it is not a continuous-position
 motion controller. A position-retaining stop/restart is not qualified.
 See the TMC-17 final phase C observations and open position-continuity finding.
+
+### TMC-18A — stop/restart and rotor retention
+
+Same vibration binary, explicit one-shot command
+`SESSION <nonce> <0|1> <hold|release>`. Both cases use the same
+300 mA requested StealthChop2 STEP/DIR profile, 1/16 interpolated, two
+803-pulse forward legs and identical symmetric period ramps (5–10 rpm
+nominal). Only the intermediate ENN state differs. The IMU window spans
+both pause interventions: release before index 256 and re-enable before
+index 768; hold keeps ENN low and records identical no-op time markers.
+All 1024 raw six-axis samples and their read-completion timestamps are
+exported with CRC-32 in 256 compact blocks only after both drivers are
+inhibited. No trace export on error/STOP. The 416 Hz sensor can miss short
+transients. The initial enable and final disable
+are common to both. No continuous enable between commands. This is
+not an absolute-position measurement or a guarantee of no lost steps.
+See [TMC-18](../../qualification/TMC-18.md) for individual supervised
+commands, STOP, and the independent assessment.
+
+### TMC-18B — Dynamic VACTUAL plateaus
+
+`DYNAMIC <nonce> <0|1>` exercises the sequence 0, 5, 10, 20, 30, 20,
+10, 5, 0, 5, 10, 0 rpm at 1/16, StealthChop2 and requested 300 mA.
+The selected driver stays enabled, including the stationary plateau,
+until final zero and inhibition. Each step uses one verified velocity
+write, a 1024-sample IMU capture and live IOIN/TSTEP reads. The other
+driver remains inhibited. No console output while enabled. The write
+and live reads have a 200 ms software budget per bus operation; STOP
+is checked between blocking calls and during capture. This is not a
+guaranteed physical stop latency. On failure inhibit before reporting;
+never replay an uncertain write. Local supervision and independent cutoff
+are mandatory. See [TMC-18](../../qualification/TMC-18.md).
+
+### TMC-18C — Stepped velocity ramps
+
+`RAMP <nonce> <0|1>` uses 31 verified VACTUAL updates, 0..30..0 rpm
+at 2 rpm per 200 ms nominal write-start interval; two 2 s holds at
+30 and 0 rpm. The same 300 mA internal-velocity profile stays enabled
+until the final zero hold. A missed deadline aborts; no catch-up writes.
+Capture 24 post-confirmation IMU samples per short step, 512 during each
+long hold; export compact RMS/peak-to-peak summaries and timestamps only
+after inhibition. UART writes are not sampled. See [TMC-18](../../qualification/TMC-18.md)
+for independent qualification, supervision and stop limitations.
+
+### TMC-18D — Signed reversal without rotor release
+
+`REVERSE <nonce> <0|1>` exercises 21 verified writes (0..+10..0..-10..0
+rpm, steps of 2 rpm). Same profile and scheduler as RAMP; long 2 s
+holds at +10, middle zero, -10 and final zero. STEP/DIR stay low;
+VACTUAL sign commands direction. The selected driver stays enabled
+until the final zero hold, the other stays inhibited. IMU summaries
+and five live diagnostic observations are exported only after
+inhibition; no samples during writes. No real-time stop or mechanical
+position guarantee. Explicit local authorization and independent cutoff
+required for each trial. See [TMC-18](../../qualification/TMC-18.md).
+
+### TMC-18E — Differential velocity and sequential bus latency
+
+`DUAL <nonce> <lr|rl>` runs nine bounded left/right velocity pairs,
+up to +/-10 rpm, with explicit zero plateaus before sign reversals.
+Both drivers stay enabled until final zero hold, with 1/16 StealthChop2
+and requested 300 mA. The selected order is used for both writes in every
+pair; 2 s nominal per pair, 256 IMU samples after both confirmations.
+Logs report individual write timestamps and both nodes' IOIN/TSTEP.
+The bus is sequential, not synchronous; no sampling during writes.
+STOP inhibits both before confirmed zero cleanup on a Ready bus only.
+No replay on uncertain bus error. Local supervision and independent
+cutoff required. See [TMC-18](../../qualification/TMC-18.md).
+
+Independent TMC-18E qualification on 187e01c: functional PASS, 98 tests,
+three full dual sessions, STOP and restart passed; approximately 109.5 ms
+write-start skew and 219 ms per confirmed pair at 19200 baud. E5 REVERSE
+electrically passed with an unexplained final held-zero IMU disturbance.
+No visual direction, mechanical timing, physical transport or production
+safety qualification. See TMC-18.md for the retained reservation.
