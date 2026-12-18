@@ -308,3 +308,10 @@ The bus is sequential, not synchronous; no sampling during writes.
 STOP inhibits both before confirmed zero cleanup on a Ready bus only.
 No replay on uncertain bus error. Local supervision and independent
 cutoff required. See [TMC-18](../../qualification/TMC-18.md).
+
+Independent TMC-18E qualification on 187e01c: functional PASS, 98 tests,
+three full dual sessions, STOP and restart passed; approximately 109.5 ms
+write-start skew and 219 ms per confirmed pair at 19200 baud. E5 REVERSE
+electrically passed with an unexplained final held-zero IMU disturbance.
+No visual direction, mechanical timing, physical transport or production
+safety qualification. See TMC-18.md for the retained reservation.

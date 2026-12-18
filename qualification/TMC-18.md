@@ -537,6 +537,43 @@ Independent motor power cutoff mandatory. No unattended operation.
   Do not merge. No physical transport, absolute position, current or
   production safety qualification.
 
+### Independent TMC-18E result (2026-12-18)
+
+Functional PASS with an IMU reservation on E5, on candidate 187e01c
+(187e01c9269b15b8441ff5c28f12f1c49783c1ca). Independent report:
+98 host tests, Xtensa vibration build, IDLab delivery (image SHA prefix
+d1677b82), invalid commands, oracle and error-path audit PASS.
+
+- E1 (lr), E2/E4 (rl): all three full sessions passed, 18 confirmed
+  writes (IFCNT +9 per node, modulo 256), nine pairs, correct signed
+  words, order, zero plateaus, 18 live observations with ENN low and
+  expected TSTEP, final ENN high and no reported fault.
+- Measured start skew 109.481..109.627 ms; confirmation skew
+  109.450..109.491 ms, about 109.5 ms per write. Pair latency about
+  219 ms (E1 218.925/218.937/219.090 ms min/median/max).
+  Pair cadence 2000.015..2000.113 ms. No significant order effect
+  observed in the tested sessions. Software timestamps only.
+- E3 STOP during a completed 10/-10 pair: both inhibited first,
+  confirmed zero cleanup per node, IFCNT +7 each (six normal writes
+  plus cleanup), no complete summary or DONE, fresh nonce. Partial
+  pair cancellation was audited in software but not exercised on
+  the physical bench. E4 restart without reset PASS.
+- E5 REVERSE regression: electrical and software checks PASS, but the
+  final held-zero IMU window showed 34 mg RMS and 364 mg peak-to-peak
+  on acceleration Z, with gyro 1.5 deg/s. Cause unknown; external
+  disturbance is a hypothesis, not established. Prior windows were
+  nominal; IOIN/TSTEP/DRV_STATUS were consistent with the commanded
+  stop and no reported fault. No repeat or visual confirmation was
+  supplied before the maintainer accepted functional closure.
+
+IDLab campaigns c24753cd... and 3ecfcf6b... closed; the independent
+report states board_1 waiting, drivers inhibited, control released.
+Evidence retained by the independent qualifier (uart_stepE1..E5,
+out_E*.md, dv.rs, rv.rs, SHA256SUMS); paths in the report refer to
+the qualifier's workspace, not files checked into this repository.
+Closure documents, rather than resolves, the E5 observation.
+No change to the tested firmware for this documentation closure.
+
 ## Functional campaign limits
 
 No claim that VACTUAL integrates to an exact position.
