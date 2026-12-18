@@ -1,4 +1,4 @@
-# TMC-19 — UART performance qualification (planned)
+# TMC-19 — UART performance qualification
 
 ## Baseline and scope
 
@@ -94,6 +94,98 @@ their own echo separation feasibility, including reset turnaround,
 and are not automatic. Do not merge a rate profile solely because
 the compiler succeeds or some frames are received.
 
-This document is the initial plan, not an implementation or a
-qualification report. No baud rate or timing bounds are changed
-in this initial commit.
+## Phase A candidate implementation
+
+Build-time example-only features: `uart-bench` selects the inhibited
+benchmark at 19200; `uart-57600` includes uart-bench and selects 57600
+before the bus UART is created. No runtime rate switching or fallback.
+The motion binaries and generic crate/ESP adapter remain unchanged.
+Default integration keeps its original 19200 behavior and logs.
+
+| Bound (us unless baud) | 19200 | 57600 candidate |
+|---|---:|---:|
+| maximum bit | 60 | 20 |
+| minimum master bit | 50 | 17 |
+| minimum slave bit | 45 | 15 |
+| gaps | 2000 | 2000 |
+| margin | 500 | 500 |
+| delivery | 40 | 40 |
+| TxDone guard | 5 | 5 |
+| snapshot | 50 | 20 |
+| GPIO guard | 10 | 10 |
+
+The shorter snapshot is an explicit hypothesis, enforced by the existing
+adapter's measured before/after timestamp and strict cutoff checks. It is
+not an assertion that the HAL has a physically proven 20 us upper bound.
+No shortening of absolute gap, delivery, TxDone or GPIO guards. With
+master max 17.5 us, assumed combined submission/TxDone observation,
+scheduling and rounding overhead <=12 us, and minimum reset turnaround
+8*15 us, the checked feasibility model yields:
+
+- 4-byte request: earliest 800 us, latest 777 us, 23 us modelled slack.
+- 8-byte write: earliest 1480 us, latest 1477 us, only 3 us modelled slack.
+
+These are deliberately disclosed unmeasured assumptions, not guaranteed
+bounds. A missed window or snapshot overrun is a qualification failure
+and must not be bypassed. The longer programmed SENDDELAY is not assumed
+in this model. No claim that software observations establish wire timing.
+Model is host tested including equality and overflow rejection.
+
+The recovery guard becomes 8140 us and modelled verified VACTUAL
+transaction time about 44.9 ms (5 guards plus 240 bits at 57600).
+The timed benchmark measures actual intervals and no acceptance is
+based on this estimate alone.
+
+## Phase A exact independent mandate
+
+1. Check locked host tree, fmt, clippy, debug/release tests, RISC-V
+   check/build and strict docs. Compare with cb946c2 (initial plan).
+   Existing root and example locks, core, adapter, wiring and motion
+   commands unchanged. Inspect the 20 us snapshot assumption and
+   actual fail-closed adapter logic; do not infer physical qualification.
+2. Build/check/fmt the existing probe and integration binaries using
+   `cargo +esp clippy --release --locked --bin <binary> --features <feature> -- -D warnings`
+   and `cargo +esp build --release --locked --bin <binary> --features <feature>`.
+   Probe binary name tmc2209-s3-probe. Features uart-bench (19200) and
+   uart-57600 (57600). Build/label each image separately, verify its
+   descriptor and SHA; no newly introduced firmware binary.
+3. Before any delivery confirm independent motor inhibition/power
+   isolation, robot secured, no STEP, ENN high; no motion in this
+   campaign. Deliver only through IDLab, with operator authorization
+   for each image. First run read-only probe at 57600, five starts.
+   Check 12 received bytes per node: 4 request echo bytes then 8 reply
+   bytes with correct CRC and IOIN, no RX/overflow errors. Record
+   observed TxDone and byte timestamps; these observations are not
+   the adapter echo proof. Stop if malformed or unexpected traffic.
+   No automated resend, no wiring changes.
+4. Qualified baseline comparison: integration with uart-bench, one
+   full boot. Then integration with uart-57600, one full boot.
+   Require RATE_PROFILE and RATE_MODEL at higher baud; audit model
+   separately from physical observations. Existing startup,
+   initialization and diagnostics must succeed. RATE_BEGIN specifies
+   100 rounds and 20 pairs. Each round has two RATE_SAMPLE records
+   in node order 0 then 1: typed IOIN read then VACTUAL=0 verified
+   write; independent IFCNT reads confirm exact target increment
+   and peer unchanged. Expect 100 explicit IOIN reads and 100 zero
+   writes per node. RATE_PAIR alternates first node by round parity;
+   20 pairs of zero writes, no intervening log or extra reads.
+   Check reported write, gap, skew and total durations, and counters
+   modulo 256. RATE_FINAL both nodes, no diagnostic faults and ENN
+   high, RATE_FINISHED with +120 writes per node since RATE_BEGIN,
+   then INTEGRATION_FINISHED. Compare min/median/max for IOIN,
+   verified write, pair duration and skew across rates. Exclude
+   out-of-band counter reads, logs and initialization from these
+   software timings. Stop at first failure, never retry uncertain
+   writes or widen/narrow parameters on candidate.
+5. On a successful accelerated integration run, repeat on four
+   independently authorized MCU resets with TMCs still powered
+   (not slave cold resets). Optional separately authorized full
+   TMC power cycle only if feasible safely and with no motion;
+   report actual reset coverage, not assumed default-state coverage.
+   No physical timing claim without independent instrumentation.
+   Keep the board inhibited and control released at the end.
+   A failed echo proof (including bootstrap) is FAIL, no replay.
+   A missing capture is INDETERMINATE. Do not modify or merge PR.
+
+No motion or default baud change in this phase. New rates remain
+experimental options. Proceed to TMC-19B only after reviewing results.

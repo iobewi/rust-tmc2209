@@ -1,0 +1,17 @@
+name: TMC-19A format audit
+on: [push]
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal -c rustfmt -c clippy
+      - run: |
+          cargo +stable fmt
+          cargo +stable fmt --manifest-path examples/esp32-s3/Cargo.toml
+          echo PATCH_BEGIN
+          git diff -- examples/esp32-s3/src/bin/integration.rs examples/esp32-s3/src/main.rs examples/esp32-s3/src/uart_profile.rs tests/uart_profile.rs
+          echo PATCH_END
+      - run: cargo +stable clippy --locked --all-targets -- -D warnings
+      - if: always()
+        run: cargo +stable test --release --locked

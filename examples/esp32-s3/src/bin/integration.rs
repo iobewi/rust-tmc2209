@@ -19,26 +19,30 @@ use rust_tmc2209::{
     address::Address,
     bus::{Budget, Bus},
     registers::{Ifcnt, Ioin},
-    transport::{Echo, Timing, Transport},
+    transport::{Echo, Transport},
 };
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
 const _: () = assert!(iobewi_console::PRIMARY.same(iobewi_console::ConsoleBackend::Uart(0)));
 
-// Hypotheses for this inhibited bench only. NOT measured/qualified bounds.
+#[path = "../uart_profile.rs"]
+mod uart_profile;
+
+use uart_profile::{echo_headroom_us, BASELINE, FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US};
+
+const PROFILE: uart_profile::Profile = if cfg!(feature = "uart-57600") {
+    FAST
+} else {
+    BASELINE
+};
 const BOUNDS: Bounds = Bounds {
-    timing: Timing {
-        bit: 60,
-        gaps: 2_000,
-        margin: 500,
-        delivery: 40,
-    },
-    master_bit_min: 50,
-    slave_bit_min: 45,
-    tx_guard: 5,
-    snapshot: 50,
-    gpio_guard: 10,
+    timing: PROFILE.timing,
+    master_bit_min: PROFILE.master_bit_min,
+    slave_bit_min: PROFILE.slave_bit_min,
+    tx_guard: PROFILE.tx_guard,
+    snapshot: PROFILE.snapshot,
+    gpio_guard: PROFILE.gpio_guard,
 };
 
 // One complete formatted line, sent over the existing UART0 backend.
@@ -110,11 +114,21 @@ fn main() -> ! {
     // first UART initialization, so create the bus UART before logging.
     let uart = must(
         "uart",
-        Uart::new(p.UART1, Config::default().with_baudrate(19_200)),
+        Uart::new(p.UART1, Config::default().with_baudrate(PROFILE.baud)),
     )
     .with_tx(p.GPIO9)
     .with_rx(p.GPIO8);
     info!("TMC-12B EXPERIMENTAL: motors inhibited, timing bounds unqualified");
+    #[cfg(feature = "uart-bench")]
+    info!("RATE_PROFILE baud={} bit_max={} gaps={} margin={} delivery={} master_min={} slave_min={} tx_guard={} snapshot={} gpio_guard={}",
+        PROFILE.baud, PROFILE.timing.bit, PROFILE.timing.gaps, PROFILE.timing.margin,
+        PROFILE.timing.delivery, PROFILE.master_bit_min, PROFILE.slave_bit_min,
+        PROFILE.tx_guard, PROFILE.snapshot, PROFILE.gpio_guard);
+    if cfg!(feature = "uart-57600") {
+        let read = must("read echo model", echo_headroom_us(FAST, 4, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US).ok_or("no window"));
+        let write = must("write echo model", echo_headroom_us(FAST, 8, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US).ok_or("no window"));
+        info!("RATE_MODEL read_slack_us={} write_slack_us={}; hypothetical, not measured", read, write);
+    }
     let monitor = Input::new(p.GPIO17, InputConfig::default().with_pull(Pull::None));
     let adapter = must("adapter", EspUart::new(uart, monitor, BOUNDS));
     let timing = adapter.timing();
@@ -185,6 +199,115 @@ fn main() -> ! {
         );
     }
 
+    #[cfg(feature = "uart-bench")]
+    benchmark(&mut bus, addresses);
+
     info!("INTEGRATION_FINISHED; motors remain inhibited; physical bounds unqualified");
     halt()
+}
+
+#[cfg(feature = "uart-bench")]
+fn benchmark(bus: &mut Bus<EspUart<'_>>, addresses: [Address; 2]) {
+    use rust_tmc2209::registers::Vactual;
+
+    fn now() -> u64 {
+        Instant::now().duration_since_epoch().as_micros()
+    }
+
+    fn elapsed(start: u64, end: u64) -> u64 {
+        must("benchmark clock", end.checked_sub(start).ok_or("clock regression"))
+    }
+
+    fn counters(bus: &mut Bus<EspUart<'_>>, addresses: [Address; 2]) -> [u32; 2] {
+        addresses.map(|address| must("benchmark IFCNT", bus.read::<Ifcnt>(address, budget())).count())
+    }
+
+    fn verify_counts(
+        bus: &mut Bus<EspUart<'_>>,
+        addresses: [Address; 2],
+        expected: [u32; 2],
+    ) {
+        let actual = counters(bus, addresses);
+        if actual != expected {
+            error!("FAIL benchmark IFCNT expected={:?} actual={:?}", expected, actual);
+            halt();
+        }
+    }
+
+    fn check_pins(ioin: Ioin, address: Address) {
+        if ioin.version() != 0x21
+            || ioin.enn() != 1
+            || ioin.step() != 0
+            || ioin.dir() != 0
+            || ioin.spread_en() != 0
+            || (ioin.ms1() | (ioin.ms2() << 1)) != u32::from(address.get())
+        {
+            error!("FAIL benchmark IOIN node={} raw={:08x}", address.get(), ioin.raw());
+            halt();
+        }
+    }
+
+    const ROUNDS: usize = 100;
+    const PAIRS: usize = 20;
+    // Typed zero, no movement and no other register configuration.
+    let zero = must("benchmark VACTUAL zero", Vactual::from_write(0));
+    let mut expected = counters(bus, addresses);
+    info!("RATE_BEGIN rounds={} pairs={} left={} right={}", ROUNDS, PAIRS, expected[0], expected[1]);
+    for round in 0..ROUNDS {
+        for (node, address) in addresses.into_iter().enumerate() {
+            let start = now();
+            let ioin = must("benchmark IOIN", bus.read::<Ioin>(address, budget()));
+            let end = now();
+            check_pins(ioin, address);
+            let write_start = now();
+            must("benchmark write zero", bus.write(address, zero, budget()));
+            let write_end = now();
+            expected[node] = (expected[node] + 1) & 0xff;
+            verify_counts(bus, addresses, expected);
+            info!("RATE_SAMPLE round={} node={} IOIN={:08x} read_us={} write_us={} left={} right={}",
+                round, node, ioin.raw(), elapsed(start, end), elapsed(write_start, write_end), expected[0], expected[1]);
+        }
+    }
+
+    // No extra reads/logs between the two verified writes; separate pair
+    // measurements from the individual peer-isolation measurements.
+    for round in 0..PAIRS {
+        for address in addresses {
+            check_pins(must("pair IOIN", bus.read::<Ioin>(address, budget())), address);
+        }
+        let first = round % 2;
+        let second = 1 - first;
+        let first_start = now();
+        must("pair first zero", bus.write(addresses[first], zero, budget()));
+        let first_end = now();
+        let second_start = now();
+        must("pair second zero", bus.write(addresses[second], zero, budget()));
+        let second_end = now();
+        expected = expected.map(|count| (count + 1) & 0xff);
+        verify_counts(bus, addresses, expected);
+        info!("RATE_PAIR round={} first={} first_us={} gap_us={} second_us={} start_skew_us={} confirm_skew_us={} pair_us={} left={} right={}",
+            round, first, elapsed(first_start, first_end), elapsed(first_end, second_start),
+            elapsed(second_start, second_end), elapsed(first_start, second_start),
+            elapsed(first_end, second_end), elapsed(first_start, second_end), expected[0], expected[1]);
+    }
+
+    for address in addresses {
+        let report = must("benchmark final diagnostics", bus.diagnostics(address, budget()));
+        let raw = report.raw();
+        check_pins(raw.pins, address);
+        let before = raw.global_before();
+        let after = raw.global_after();
+        let driver = raw.driver_status();
+        if driver.fault_indicated()
+            || driver.overtemperature_warning
+            || before.reset || before.driver_error || before.charge_pump_undervoltage
+            || after.reset || after.driver_error || after.charge_pump_undervoltage
+        {
+            error!("FAIL benchmark diagnostic node={}", address.get());
+            halt();
+        }
+        info!("RATE_FINAL node={} IOIN={:08x} GSTAT={:08x}/{:08x} DRV_STATUS={:08x}",
+            address.get(), raw.pins.raw(), raw.gstat_before.raw(), raw.gstat_after.raw(), raw.driver.raw());
+    }
+    info!("RATE_FINISHED rounds={} pairs={} left={} right={}; motors inhibited", ROUNDS, PAIRS, expected[0], expected[1]);
 }

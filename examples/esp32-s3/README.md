@@ -315,3 +315,20 @@ write-start skew and 219 ms per confirmed pair at 19200 baud. E5 REVERSE
 electrically passed with an unexplained final held-zero IMU disturbance.
 No visual direction, mechanical timing, physical transport or production
 safety qualification. See TMC-18.md for the retained reservation.
+
+### TMC-19A — inhibited UART benchmark
+
+Existing probe and integration binaries support build-time `uart-57600`
+(also enables `uart-bench`); `uart-bench` alone benchmarks the original
+19200 baud. Only UART1 changes; UART0 console stays at its current rate.
+Default builds and all motion binaries remain at 19200 baud.
+
+`cargo +esp build --release --locked --bin integration --features uart-57600`
+
+The integration benchmark uses only typed VACTUAL=0 writes, ENN high
+and STEP/DIR low, with independent inhibition required even during reset.
+It logs 100 IOIN reads and verified zero writes per node with peer
+counter checks, followed by 20 alternating-order pairs. All higher-rate
+bounds are experimental; a missed echo window halts, never retries.
+Use the read-only existing tmc2209-s3-probe first, also built with
+uart-57600. See [TMC-19](../../qualification/TMC-19.md).
