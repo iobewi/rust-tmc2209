@@ -331,7 +331,10 @@ fn tmc17_acoustic_profiles_change_only_one_chopper_field() {
     use vibration_plan::{prepare_acoustic, AcousticProfile, ACOUSTIC_POINT};
 
     let reference = prepare_point(16, ACOUSTIC_POINT).unwrap();
-    assert_eq!(prepare_acoustic(AcousticProfile::Reference).unwrap(), reference);
+    assert_eq!(
+        prepare_acoustic(AcousticProfile::Reference).unwrap(),
+        reference
+    );
     assert_eq!(reference.current().raw(), 0x20803);
     let cases = [
         (AcousticProfile::Reference, 0x14030053, 0),
@@ -358,8 +361,14 @@ fn tmc17_acoustic_profiles_change_only_one_chopper_field() {
         assert_eq!(config.tcoolthrs(), reference.tcoolthrs());
         assert_eq!(config.sgthrs(), reference.sgthrs());
         assert_eq!(config.coolconf(), reference.coolconf());
-        assert_eq!(config.powerdown_microseconds(), reference.powerdown_microseconds());
-        assert_eq!(config.hold_delay_microseconds(), reference.hold_delay_microseconds());
+        assert_eq!(
+            config.powerdown_microseconds(),
+            reference.powerdown_microseconds()
+        );
+        assert_eq!(
+            config.hold_delay_microseconds(),
+            reference.hold_delay_microseconds()
+        );
     }
 }
 
@@ -412,7 +421,10 @@ fn tmc17_listen_parser_accepts_only_named_profiles_and_two_speeds() {
     }
     let mut gate = CommandGate::new(nonce);
     let mut input = b"LISTEN 12ab34cd 0 10 toff2\nX".iter().copied();
-    assert_eq!(gate.poll(|| Ok::<_, ()>(input.next())), Ok(GatePoll::TrailingInput));
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(input.next())),
+        Ok(GatePoll::TrailingInput)
+    );
     let mut gate = CommandGate::new(nonce);
     let mut input = b"LISTEN 12ab34cd 1 30 hend2\n".iter().copied();
     assert_eq!(
@@ -424,5 +436,8 @@ fn tmc17_listen_parser_accepts_only_named_profiles_and_two_speeds() {
         }))
     );
     let mut replay = b"LISTEN 12ab34cd 1 30 hend2\n".iter().copied();
-    assert_eq!(gate.poll(|| Ok::<_, ()>(replay.next())), Ok(GatePoll::Pending));
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(replay.next())),
+        Ok(GatePoll::Pending)
+    );
 }

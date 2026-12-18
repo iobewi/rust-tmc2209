@@ -580,7 +580,10 @@ impl Bench<'_> {
                 None,
             ),
             Measurement::Acoustic(acoustic) => (
-                must("acoustic profile", vibration_plan::prepare_acoustic(acoustic)),
+                must(
+                    "acoustic profile",
+                    vibration_plan::prepare_acoustic(acoustic),
+                ),
                 Some(ACOUSTIC_POINT),
                 Some(acoustic),
             ),
@@ -697,7 +700,13 @@ impl Bench<'_> {
                 "compare trial",
                 vibration_plan::compare_trial(index, order).ok_or(MotionError::Clock),
             );
-            if !self.measure(index + 1, node, 16, trial.milli_rpm, Measurement::Point(trial.point)) {
+            if !self.measure(
+                index + 1,
+                node,
+                16,
+                trial.milli_rpm,
+                Measurement::Point(trial.point),
+            ) {
                 return false;
             }
         }
