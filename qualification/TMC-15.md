@@ -92,3 +92,23 @@ the chassis; do not touch the robot during a window.
 6. Report vibration results per motor/resolution/repeat and stationary
    baselines, not a production safety or acoustics qualification. Preserve
    raw logs and hashes, do not modify or merge candidate during qualification.
+
+## Differential requalification — A1 / A2
+
+- A1: the eight challenge characters must all be ASCII hexadecimal digits.
+  For challenge 02ab34cd, reject +2ab34cd; accept 02ab34cd and 02AB34CD.
+  Verify the existing bounds, malformed and oversized line rejection.
+- A2: a valid command followed by any byte already queued in UART0 RX is
+  cancelled before dispatch. Expect COMMAND_REJECTED, ENN high and a new
+  COMMAND_WAIT with a fresh challenge after bounded stale-input draining.
+  Test LF+LF, CRLF+STOP, and two commands in the same queued burst. Send a
+  correct command with the new challenge without resetting the board.
+  A single LF or CRLF remains valid. Bytes arriving after the final queue
+  check remain abort requests as before. Real RX faults and sustained
+  flooding still fail closed; this is not a continuous-stream framing guarantee.
+- Recheck host fmt/clippy/tests/RISC-V, example locked fmt/clippy and the
+  vibration binary build and app descriptor. The core, transport, configuration,
+  velocity conversion, IMU sampling, RMS, sweep and dependency lock are unchanged.
+- Flash only the newly built vibration image through IDLab, not historical
+  qualification binaries. Run the existing physical protocol under the
+  local operator's authorization; no need to repeat the other binaries' tests.

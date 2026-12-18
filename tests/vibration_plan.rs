@@ -2,7 +2,7 @@
 mod vibration_plan;
 
 use vibration_plan::{
-    parse_command, prepare, trial, velocity, Command, CommandGate, Window, RESOLUTIONS,
+    parse_command, prepare, trial, velocity, Command, CommandGate, GatePoll, Window, RESOLUTIONS,
     SAMPLE_COUNT,
 };
 
@@ -92,4 +92,81 @@ fn commands_are_challenge_bound_and_limited() {
     for &byte in b"SWEEP 12ab34cd\n" {
         assert_eq!(gate.push(byte), None);
     }
+}
+
+#[test]
+fn nonce_requires_eight_ascii_hex_digits() {
+    let nonce = 0x02ab34cd;
+    assert_eq!(
+        parse_command(b"BASE 02ab34cd", nonce),
+        Some(Command::Baseline)
+    );
+    assert_eq!(
+        parse_command(b"BASE 02AB34CD", nonce),
+        Some(Command::Baseline)
+    );
+    for invalid in [
+        &b"BASE +2ab34cd"[..],
+        b"BASE 2ab34cd",
+        b"BASE 002ab34cd",
+        b"BASE -2ab34cd",
+        b"BASE 02ab34cg",
+    ] {
+        assert_eq!(parse_command(invalid, nonce), None);
+    }
+}
+
+#[test]
+fn queued_trailing_input_cancels_without_reusing_challenge() {
+    let challenge = 0x12ab34cd;
+    for input in [
+        &b"RUN 12ab34cd 0 16 30\n\n"[..],
+        b"RUN 12ab34cd 0 16 30\r\nSTOP\n",
+        b"RUN 12ab34cd 0 16 30\nBASE 12ab34cd\n",
+    ] {
+        let mut gate = CommandGate::new(challenge);
+        let mut bytes = input.iter().copied();
+        assert_eq!(
+            gate.poll(|| Ok::<_, ()>(bytes.next())),
+            Ok(GatePoll::TrailingInput)
+        );
+
+        let mut replay = b"BASE 12ab34cd\n".iter().copied();
+        assert_eq!(
+            gate.poll(|| Ok::<_, ()>(replay.next())),
+            Ok(GatePoll::Pending)
+        );
+    }
+
+    // The next command window requires a new challenge; CRLF is valid.
+    let mut gate = CommandGate::new(0x12345678);
+    let mut stale = b"BASE 12ab34cd\n".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(stale.next())),
+        Ok(GatePoll::Pending)
+    );
+    let mut fresh = b"BASE 12345678\r\n".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(fresh.next())),
+        Ok(GatePoll::Ready(Command::Baseline))
+    );
+}
+
+#[test]
+fn command_poll_is_bounded_and_propagates_rx_faults() {
+    let mut gate = CommandGate::new(0x12ab34cd);
+    let mut reads = 0;
+    assert_eq!(
+        gate.poll(|| {
+            reads += 1;
+            Ok::<_, ()>(Some(b'A'))
+        }),
+        Ok(GatePoll::Pending)
+    );
+    assert_eq!(reads, 32);
+
+    // In particular, a real RX fault on the final queue check never arms.
+    let mut gate = CommandGate::new(0x12ab34cd);
+    let mut bytes = b"BASE 12ab34cd\n".iter().copied();
+    assert_eq!(gate.poll(|| bytes.next().map(Some).ok_or("RX")), Err("RX"));
 }

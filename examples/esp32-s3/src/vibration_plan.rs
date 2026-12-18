@@ -141,7 +141,10 @@ pub fn parse_command(line: &[u8], challenge: u32) -> Option<Command> {
     let mut fields = line.split_ascii_whitespace();
     let action = fields.next()?;
     let nonce = fields.next()?;
-    if nonce.len() != 8 || u32::from_str_radix(nonce, 16).ok()? != challenge {
+    if nonce.len() != 8
+        || !nonce.bytes().all(|byte| byte.is_ascii_hexdigit())
+        || u32::from_str_radix(nonce, 16).ok()? != challenge
+    {
         return None;
     }
     let command = match action {
@@ -171,6 +174,14 @@ pub fn parse_command(line: &[u8], challenge: u32) -> Option<Command> {
     Some(command)
 }
 
+/// Outcome of a bounded poll of the console's RX queue.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GatePoll {
+    Pending,
+    Ready(Command),
+    TrailingInput,
+}
+
 // One bounded line, one command, no automatic replay.
 pub struct CommandGate {
     challenge: u32,
@@ -189,6 +200,28 @@ impl CommandGate {
             overflow: false,
             consumed: false,
         }
+    }
+
+    /// Poll at most 32 bytes, plus one final queue check after a valid line.
+    /// A trailing byte cancels the command; the consumed gate must be replaced
+    /// with a fresh challenge. Real RX errors propagate unchanged.
+    pub fn poll<E>(
+        &mut self,
+        mut read: impl FnMut() -> Result<Option<u8>, E>,
+    ) -> Result<GatePoll, E> {
+        for _ in 0..32 {
+            let Some(byte) = read()? else {
+                return Ok(GatePoll::Pending);
+            };
+            if let Some(command) = self.push(byte) {
+                return Ok(if read()?.is_some() {
+                    GatePoll::TrailingInput
+                } else {
+                    GatePoll::Ready(command)
+                });
+            }
+        }
+        Ok(GatePoll::Pending)
     }
 
     pub fn push(&mut self, byte: u8) -> Option<Command> {

@@ -31,7 +31,7 @@ mod vibration_plan;
 use lsm6ds33::{
     AccelerometerOutput, AccelerometerScale, GyroscopeFullScale, GyroscopeOutput, Lsm6ds33,
 };
-use vibration_plan::{Command, CommandGate, Window, SAMPLE_COUNT};
+use vibration_plan::{Command, CommandGate, GatePoll, Window, SAMPLE_COUNT};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -211,7 +211,7 @@ fn wait_interruptible(console: &mut Console<'_>, milliseconds: u32) -> Result<()
     check_abort(console)
 }
 
-fn wait_for_command(console: &mut Console<'_>) -> Result<Option<Command>, MotionError> {
+fn wait_for_command(console: &mut Console<'_>) -> Result<GatePoll, MotionError> {
     // Drop stale bytes before publishing a new challenge; never accept an
     // old queued command. A continuously flooded console fails closed.
     let mut discard = [0; 32];
@@ -236,24 +236,20 @@ fn wait_for_command(console: &mut Console<'_>) -> Result<Option<Command>, Motion
         challenge
     );
     for _ in 0..120_000 {
-        let mut byte = [0];
-        for _ in 0..32 {
-            if console
-                .read_buffered(&mut byte)
-                .map_err(|_| MotionError::Console)?
-                == 0
-            {
-                break;
+        let outcome = gate.poll(|| {
+            let mut byte = [0];
+            match console.read_buffered(&mut byte) {
+                Ok(0) => Ok(None),
+                Ok(_) => Ok(Some(byte[0])),
+                Err(_) => Err(MotionError::Console),
             }
-            if let Some(command) = gate.push(byte[0]) {
-                // Refuse an arm if more bytes are already queued.
-                check_abort(console)?;
-                return Ok(Some(command));
-            }
+        })?;
+        if outcome != GatePoll::Pending {
+            return Ok(outcome);
         }
         wait_us(1_000)?;
     }
-    Ok(None)
+    Ok(GatePoll::Pending)
 }
 
 // The previously selected no_std driver uses embedded-hal 0.2. The
@@ -695,7 +691,7 @@ fn main() -> ! {
     loop {
         bench.pins.inhibit();
         match must("command wait", wait_for_command(&mut bench.console)) {
-            Some(command) => {
+            GatePoll::Ready(command) => {
                 let completed = match command {
                     Command::Baseline => bench.baseline(0),
                     Command::Sweep => bench.sweep(),
@@ -712,7 +708,10 @@ fn main() -> ! {
                     info!("COMMAND_ABORTED; drivers inhibited");
                 }
             }
-            None => info!("ARM_TIMEOUT; drivers inhibited; new command required"),
+            GatePoll::TrailingInput => {
+                info!("COMMAND_REJECTED trailing input; drivers inhibited; new command required");
+            }
+            GatePoll::Pending => info!("ARM_TIMEOUT; drivers inhibited; new command required"),
         }
     }
 }
