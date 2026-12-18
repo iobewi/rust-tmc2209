@@ -2,7 +2,7 @@
 #![no_main]
 #![forbid(unsafe_code)]
 
-// TMC-15/16 experimental chassis vibration bench; no production safety claim.
+// TMC-15/16/17 experimental chassis vibration bench; no production safety claim.
 use core::{
     fmt::{Debug, Write as _},
     panic::PanicInfo,
@@ -32,8 +32,8 @@ use lsm6ds33::{
     AccelerometerOutput, AccelerometerScale, GyroscopeFullScale, GyroscopeOutput, Lsm6ds33,
 };
 use vibration_plan::{
-    Command, CommandGate, CompareOrder, GatePoll, OperatingPoint, Window, COMPARE_COUNT,
-    SAMPLE_COUNT,
+    AcousticProfile, Command, CommandGate, CompareOrder, GatePoll, OperatingPoint, Window,
+    ACOUSTIC_POINT, COMPARE_COUNT, SAMPLE_COUNT,
 };
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -235,7 +235,7 @@ fn wait_for_command(console: &mut Console<'_>) -> Result<GatePoll, MotionError> 
     let challenge = Rng::new().random();
     let mut gate = CommandGate::new(challenge);
     info!(
-        "COMMAND_WAIT nonce={:08x}; BASE/SWEEP nonce | RUN nonce node microsteps rpm [mode mA] | COMPARE nonce node fwd/rev; LF",
+        "COMMAND_WAIT nonce={:08x}; BASE/SWEEP nonce | RUN nonce node microsteps rpm [mode mA] | COMPARE nonce node fwd/rev | LISTEN nonce node rpm profile; LF",
         challenge
     );
     for _ in 0..120_000 {
@@ -530,6 +530,12 @@ fn write_velocity(bus: &mut Bus<EspUart<'_>>, address: Address, code: i32) {
     info!("VELOCITY node={} code={} confirmed", address.get(), code);
 }
 
+enum Measurement {
+    Legacy,
+    Point(OperatingPoint),
+    Acoustic(AcousticProfile),
+}
+
 struct Bench<'d> {
     pins: DrivePins<'d>,
     console: Console<'d>,
@@ -554,7 +560,7 @@ impl Bench<'_> {
         node: usize,
         microsteps: u16,
         milli_rpm: i64,
-        point: Option<OperatingPoint>,
+        measurement: Measurement,
     ) -> bool {
         self.pins.inhibit();
         if let Err(error) = check_abort(&mut self.console) {
@@ -562,21 +568,45 @@ impl Bench<'_> {
         }
         check_nodes(&mut self.bus, self.addresses, stage);
         let address = self.addresses[node];
-        let (profile, count) = match point {
-            Some(point) => (
+        let (profile, point, acoustic) = match measurement {
+            Measurement::Point(point) => (
                 must("profile", vibration_plan::prepare_point(microsteps, point)),
-                must(
-                    "sample count",
-                    vibration_plan::compare_sample_count(milli_rpm)
-                        .ok_or(MotionError::SampleTiming),
-                ),
+                Some(point),
+                None,
             ),
-            None => (
+            Measurement::Legacy => (
                 must("profile", vibration_plan::prepare(microsteps)),
-                SAMPLE_COUNT,
+                None,
+                None,
+            ),
+            Measurement::Acoustic(acoustic) => (
+                must("acoustic profile", vibration_plan::prepare_acoustic(acoustic)),
+                Some(ACOUSTIC_POINT),
+                Some(acoustic),
             ),
         };
+        let count = if point.is_some() {
+            must(
+                "sample count",
+                vibration_plan::compare_sample_count(milli_rpm).ok_or(MotionError::SampleTiming),
+            )
+        } else {
+            SAMPLE_COUNT
+        };
         configure(&mut self.bus, address, profile);
+        if let Some(acoustic) = acoustic {
+            let raw = profile.chopconf().raw();
+            info!(
+                "ACOUSTIC stage={} node={} profile={:?} CHOPCONF={:08x} TOFF={} HSTRT={} HEND={}",
+                stage,
+                address.get(),
+                acoustic,
+                raw,
+                raw & 15,
+                (raw >> 4) & 7,
+                (raw >> 7) & 15
+            );
+        }
         if let Some(point) = point {
             info!(
                 "POINT stage={} node={} mode={:?} requested_ma={} IRUN={} IHOLD={} run_upper_ua={} hold_upper_ua={} samples={}",
@@ -646,7 +676,7 @@ impl Bench<'_> {
                 trial.node,
                 trial.microsteps,
                 vibration_plan::RPM_MILLI,
-                None,
+                Measurement::Legacy,
             ) {
                 return false;
             }
@@ -667,7 +697,7 @@ impl Bench<'_> {
                 "compare trial",
                 vibration_plan::compare_trial(index, order).ok_or(MotionError::Clock),
             );
-            if !self.measure(index + 1, node, 16, trial.milli_rpm, Some(trial.point)) {
+            if !self.measure(index + 1, node, 16, trial.milli_rpm, Measurement::Point(trial.point)) {
                 return false;
             }
         }
@@ -708,7 +738,7 @@ fn main() -> ! {
     )
     .with_tx(p.GPIO9)
     .with_rx(p.GPIO8);
-    info!("TMC-16 EXPERIMENTAL: vibrations, VACTUAL, explicit serial RUN/SWEEP/COMPARE");
+    info!("TMC-17 EXPERIMENTAL: VACTUAL, explicit serial RUN/SWEEP/COMPARE/LISTEN");
     let monitor = Input::new(p.GPIO17, InputConfig::default().with_pull(Pull::None));
     let adapter = must("adapter", EspUart::new(uart, monitor, BOUNDS));
     let timing = adapter.timing();
@@ -758,17 +788,22 @@ fn main() -> ! {
                     Command::Baseline => bench.baseline(0),
                     Command::Sweep => bench.sweep(),
                     Command::Compare { node, order } => bench.compare(node, order),
+                    Command::Listen {
+                        node,
+                        milli_rpm,
+                        profile,
+                    } => bench.measure(1, node, 16, milli_rpm, Measurement::Acoustic(profile)),
                     Command::RunPoint {
                         node,
                         microsteps,
                         milli_rpm,
                         point,
-                    } => bench.measure(1, node, microsteps, milli_rpm, Some(point)),
+                    } => bench.measure(1, node, microsteps, milli_rpm, Measurement::Point(point)),
                     Command::Run {
                         node,
                         microsteps,
                         milli_rpm,
-                    } => bench.measure(1, node, microsteps, milli_rpm, None),
+                    } => bench.measure(1, node, microsteps, milli_rpm, Measurement::Legacy),
                 };
                 bench.pins.inhibit();
                 if completed {

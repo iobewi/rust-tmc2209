@@ -77,23 +77,99 @@ bounds. Preserve console and reported observations with timestamps and hashes.
 Report reproducible associations, and alternatives not ruled out; do not
 infer a definite electrical or mechanical origin without supporting evidence.
 
-## B — Conditional tuning (not implemented in phase A)
+## A — Report received (2026-12-18)
 
-After the A report, the maintainer decides whether a tuning experiment is
-needed. If a SpreadCycle-dependent whistle is reproduced, a separate
-reviewed implementation/addendum on this PR may extend the existing vibration
-binary to select a small allowlist of chopper profiles, with one parameter
-changed per trial (TOFF, HSTRT or HEND), retaining the validated current
-and speed envelope and comparing against the original profile before/after.
-No arbitrary register writes, no tuning while enabled, no unbounded
-energization, no new binary. A longer stationary test, if genuinely needed,
-requires an explicit bounded command and independent qualification; zero
-speed must not be sent to the existing RUN parser.
-No new physical tests for B before the revised candidate and protocol are
-reviewed. Lower noise alone does not establish improved current regulation,
-torque or thermal behavior; reject abnormal motion and verify diagnostics
-and vibration. Current and temperature instrumentation remain outside the
-scope unless separately agreed.
+Independent qualifier reported 12/12 conforming running trials,
+78/78 RMS lines, with the original TMC-16 image and its IDLab history
+(no new flash readback). Campaign 34533a22c33a4bb599388f7ff3882788.
+The operator heard a whistle in 7/7 SpreadCycle trials, and in 0/5
+StealthChop trials, including the A-B-A comparisons on both motors.
+At 30 rpm LEFT, 300 mA, SpreadCycle measured 22.34 mg while StealthChop
+measured 97.88 mg without the whistle. Absolute acoustic level, pitch,
+source, onset and per-trial rotation observations were not recorded;
+A0 acoustic verdict unknown. The report also notes open-load indicators
+at low speed/standstill in SpreadCycle (not conclusive of an open circuit).
+Raw evidence remains in the qualifier's workspace and has not been
+independently copied into this repository.
+
+## B — Controlled SpreadCycle tuning
+
+The existing vibration binary adds a single trial command:
+
+    LISTEN <nonce> <node> <rpm> <profile>
+
+Node 0 or 1, positive 10 or 30 rpm only, fixed 1/16 interpolated and
+300 mA requested run RMS (150 mA requested hold). IRUN=8, IHOLD=3,
+GCONF=0xe4, PWMCONF=0xc10d0024. No arbitrary register access, profile
+combinations, speed zero or additional current field. The selected profile
+is not persistent: every subsequent motion command explicitly applies its
+own configuration. A BASE command does not move or reconfigure either node.
+
+| Token | Raw TOFF | Raw HSTRT | Raw HEND | Final CHOPCONF |
+| --- | ---: | ---: | ---: | --- |
+| ref | 3 | 5 | 0 | 0x14030053 |
+| toff2 | 2 | 5 | 0 | 0x14030052 |
+| toff4 | 4 | 5 | 0 | 0x14030054 |
+| hstrt3 | 3 | 3 | 0 | 0x14030033 |
+| hstrt7 | 3 | 7 | 0 | 0x14030073 |
+| hend2 | 3 | 5 | 2 | 0x14030153 |
+
+HSTRT is the register code (effective increment = code+1), HEND is
+the register code (effective end = code-3). TOFF=2/3/4 corresponds to
+about 7.33/10/12.67 microseconds of slow decay at nominal 12 MHz; not
+a predicted or measured chopping period. See datasheet rev 1.09 section
+7 and ADI AN-001. These are experimental adjacent settings, not tuned
+or guaranteed electrical profiles. All other register fields and
+protection settings remain unchanged. Current ripple and real peak current,
+losses, and thermal behavior may change and are not measured here.
+
+The original TMC-16 motion lifecycle is reused: apply config and verify
+readback inhibited; 500 ms stationary, then confirmed VACTUAL and 500 ms
+running settling, 2997 pairs at 10 rpm or 1024 at 30 rpm; inhibit first
+on completion or interruption, confirm VACTUAL zero and report. No PWM
+or UART polling changes. ACOUSTIC records the profile and raw field
+codes, in addition to original POINT, TRIAL, CONFIG, diagnostics and
+statistics. Legacy commands keep their original profile semantics.
+
+### B1 — Software and inhibited qualification
+
+1. Root fmt, clippy, tests and RISC-V. Example locked tree, fmt, clippy,
+   Xtensa build of vibration and image descriptor. Verify no change in
+   core, adapter, locks or other binaries.
+2. Independent oracle verifies all six exact CHOPCONF words, one-field
+   difference, equal remaining prepared configuration, fixed current,
+   24 valid command combinations, rejects (zero/negative/other speed,
+   unknown or combined profile, arbitrary word, invalid node/nonce,
+   extra fields and trailing byte) and no automatic replay.
+3. Deliver only vibration via IDLab after usual target/partition/hash
+   checks and operator permission. Confirm boot and idle inhibition.
+   Test invalid LISTEN commands (no arming) and BASE.
+
+### B2 — Interactive screen
+
+Exactly one command per operator authorization, exactly one observation
+before proceeding; same precautions as A. Use node 0, 10 rpm, all at
+300 mA. Begin with reference, then bracket each variant with references:
+
+    ref, toff2, ref, toff4, ref, hstrt3, ref, hstrt7, ref, hend2, ref
+
+Do not automate this list. Stop on abnormal motion, unexpected sound,
+overheating, diagnostics fault, or missing/incomplete capture. Report
+acoustic change relative to adjacent reference: less / same / more /
+uncertain; also whistle present/absent and actual observed rotation.
+If no convincing improvement, report that rather than choosing a winner.
+If a promising profile is found, request further individual authorization
+to repeat reference / candidate / reference on node 1 at 10 rpm and on
+both motors at 30 rpm, with valid motion and diagnostics. Verify STOP
+during one authorized trial, then a later legacy RUN to demonstrate
+the original configuration is restored when reapplied. Do not select
+an optimum solely from subjective sound or IMU RMS; retain both results.
+
+Any additional settings or combined profiles require a revised protocol
+and maintainer change. No automatic sweep, no new binary, no direct
+bare-register commands. Physical current, acoustic frequency, thermal and
+under-load validation remain outside this campaign. No claim that a
+whistle-free profile is production-ready.
 
 ## Closure
 

@@ -212,3 +212,12 @@ operating point; `COMPARE nonce node fwd|rev` runs one 24-point pass at 1/16.
 Each motor pass needs explicit local authorization; STOP remains a software
 abort only. See [TMC-16](../../qualification/TMC-16.md) for the comparison
 matrix, sample counts, current estimates, limits and qualification.
+
+### TMC-17 acoustic comparison
+
+Use the existing vibration binary with `LISTEN <nonce> <node> <rpm> <profile>`.
+Only 10 or 30 rpm, fixed 1/16 and requested 300 mA SpreadCycle are supported.
+Profiles: `ref`, `toff2`, `toff4`, `hstrt3`, `hstrt7`, `hend2`.
+Each command is a finite individual trial, with the original STOP guard.
+See [TMC-17](../../qualification/TMC-17.md) for individual authorization,
+reference comparisons, and limitations; no automatic tuning or arbitrary writes.

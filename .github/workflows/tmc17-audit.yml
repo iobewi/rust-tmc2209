@@ -1,0 +1,16 @@
+name: TMC17 formatting audit
+on: push
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup component add rustfmt clippy
+      - run: |
+          cargo fmt --all
+          cargo +stable fmt --all --manifest-path examples/esp32-s3/Cargo.toml
+          echo PATCH_BEGIN
+          git diff -- tests/vibration_plan.rs examples/esp32-s3/src/vibration_plan.rs examples/esp32-s3/src/bin/vibration.rs
+          echo PATCH_END
+          cargo test --release --locked
+          cargo clippy --locked --all-targets -- -D warnings
