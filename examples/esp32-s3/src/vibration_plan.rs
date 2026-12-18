@@ -100,6 +100,15 @@ impl AcousticProfile {
     }
 }
 
+/// Phase C extends only the reference acoustic trial, not RUN or COMPARE.
+pub fn acoustic_sample_count(milli_rpm: i64, profile: AcousticProfile) -> Option<u32> {
+    match milli_rpm {
+        10_000 | 30_000 => compare_sample_count(milli_rpm),
+        40_000 | 50_000 | 60_000 if profile == AcousticProfile::Reference => Some(SAMPLE_COUNT),
+        _ => None,
+    }
+}
+
 pub fn prepare_acoustic(profile: AcousticProfile) -> Result<PreparedConfig, ConfigError> {
     prepare_with_chopconf(16, ACOUSTIC_POINT, profile.chopconf())
 }
@@ -331,6 +340,9 @@ pub fn parse_command(line: &[u8], challenge: u32) -> Option<Command> {
             let milli_rpm = match fields.next()? {
                 "10" => 10_000,
                 "30" => 30_000,
+                "40" => 40_000,
+                "50" => 50_000,
+                "60" => 60_000,
                 _ => return None,
             };
             let profile = match fields.next()? {
@@ -342,6 +354,10 @@ pub fn parse_command(line: &[u8], challenge: u32) -> Option<Command> {
                 "hend2" => AcousticProfile::Hend2,
                 _ => return None,
             };
+            if milli_rpm > 30_000 && node != 0 {
+                return None;
+            }
+            acoustic_sample_count(milli_rpm, profile)?;
             Command::Listen {
                 node,
                 milli_rpm,

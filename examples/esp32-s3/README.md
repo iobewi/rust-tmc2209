@@ -216,7 +216,10 @@ matrix, sample counts, current estimates, limits and qualification.
 ### TMC-17 acoustic comparison
 
 Use the existing vibration binary with `LISTEN <nonce> <node> <rpm> <profile>`.
-Only 10 or 30 rpm, fixed 1/16 and requested 300 mA SpreadCycle are supported.
+At 10 or 30 rpm, both motor addresses and all six profiles are supported.
+The final speed-only check also accepts exactly 40, 50 or 60 rpm on LEFT
+(node 0), using `ref` only. All LISTEN trials use fixed 1/16 and requested
+300 mA SpreadCycle. RUN and COMPARE limits are unchanged.
 Profiles: `ref`, `toff2`, `toff4`, `hstrt3`, `hstrt7`, `hend2`.
 Each command is a finite individual trial, with the original STOP guard.
 See [TMC-17](../../qualification/TMC-17.md) for individual authorization,

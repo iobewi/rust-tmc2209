@@ -588,7 +588,13 @@ impl Bench<'_> {
                 Some(acoustic),
             ),
         };
-        let count = if point.is_some() {
+        let count = if let Some(acoustic) = acoustic {
+            must(
+                "acoustic sample count",
+                vibration_plan::acoustic_sample_count(milli_rpm, acoustic)
+                    .ok_or(MotionError::SampleTiming),
+            )
+        } else if point.is_some() {
             must(
                 "sample count",
                 vibration_plan::compare_sample_count(milli_rpm).ok_or(MotionError::SampleTiming),

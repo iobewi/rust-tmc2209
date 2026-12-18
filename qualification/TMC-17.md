@@ -224,3 +224,55 @@ StealthChop2 for quiet low-speed operation when other application constraints
 allow it. Do not generalize the observation to all hardware or all settings.
 The target was a useful subjective observation, not an objective acoustic
 or production certification. No merge by the independent qualifier.
+
+## C — Final speed-only acoustic check (authorized extension)
+
+After phase B closure, the operator requested one last check to find out
+whether the audible SpreadCycle whistle disappears with increasing speed,
+and approved a maximum of 60 rpm. This is a separate narrow extension of
+the test envelope, not reopening the chopper parameter optimization.
+No further tuning profiles or full sweeps.
+
+Extend LISTEN only for `node=0`, `profile=ref`, at exactly 40, 50 and
+60 positive rpm. Keep 300 mA requested run RMS, 1/16 interpolation,
+CHOPCONF 0x14030053, GCONF 0xe4, PWMCONF 0xc10d0024. Both original
+LISTEN speeds (10, 30) and profiles remain unchanged, and RUN / COMPARE
+remain limited to their previous bounds. No new firmware binary.
+A higher-speed acoustic trial uses the original minimum 1024 fresh pairs
+(~2.46 s at nominal 416 Hz), giving more than one nominal revolution
+at these speeds, plus the same stationary/running settling and inhibition
+lifecycle. No acceleration ramp, no mechanical speed feedback; nominal
+velocity is not proof of actual rotation or absence of lost steps.
+
+| ID | Command (nonce omitted) | Nominal VACTUAL | Pairs |
+| --- | --- | ---: | ---: |
+| C0 | LISTEN 0 30 ref | 2237 | 1024 |
+| C1 | LISTEN 0 40 ref | 2983 | 1024 |
+| C2 | LISTEN 0 50 ref | 3728 | 1024 |
+| C3 | LISTEN 0 60 ref | 4474 | 1024 |
+
+Before delivery: verify diff scope, root fmt/clippy/tests/RISC-V, locked
+example fmt/clippy/Xtensa build of vibration and image descriptor.
+Independent oracle: exact accepted speeds and codes, profile/node
+restriction at >30 rpm, unchanged former commands, counts and gate.
+Invalid LISTEN 61/100 rpm, negative speed, right node at high speed,
+non-reference profile at high speed, and ordinary RUN >30 rpm must be
+rejected with no motion. Check idle inhibition after approved IDLab
+delivery; use the existing precautions in phases A/B.
+
+Proceed C0, C1, C2, C3 only while local operator confirms robot secured,
+wheels clear, independent motor supply cutoff reachable, no abnormal
+motion/heating/noise, and authorizes each individual command. A failed
+rotation or apparent stall is not an acoustic improvement and ends the
+trial. Do not execute automatically or retry; confirm return to inhibited
+COMMAND_WAIT, diagnostics and valid captured data after every run.
+Ask for audible whistle absent / present / uncertain, whether it is
+less/same/more apparent than C0, and actual motion. If no whistle is heard,
+report the tested point and, if authorized, repeat the adjacent last
+audible point and first apparently inaudible point; no new intermediate
+speed or >60 rpm without a separate decision and reviewed code.
+If it remains audible at all tested speeds, record that it did not
+disappear within 30–60 rpm. Hearing alone cannot distinguish true acoustic
+cessation from masking by other noise. Do not infer a universal
+transition speed or guarantee silence. End investigation after reporting.
+The previous B2-12/B2-13 disposition remains not run.

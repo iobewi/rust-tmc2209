@@ -441,3 +441,56 @@ fn tmc17_listen_parser_accepts_only_named_profiles_and_two_speeds() {
         Ok(GatePoll::Pending)
     );
 }
+
+#[test]
+fn tmc17_phase_c_extends_only_left_reference_listen() {
+    use vibration_plan::{acoustic_sample_count, AcousticProfile};
+
+    let nonce = 0x12ab34cd;
+    for (rpm, code) in [(40, 2983), (50, 3728), (60, 4474)] {
+        let milli_rpm = rpm * 1000;
+        assert_eq!(
+            parse_command(format!("LISTEN 12ab34cd 0 {rpm} ref").as_bytes(), nonce),
+            Some(Command::Listen {
+                node: 0,
+                milli_rpm,
+                profile: AcousticProfile::Reference,
+            })
+        );
+        assert_eq!(acoustic_sample_count(milli_rpm, AcousticProfile::Reference), Some(SAMPLE_COUNT));
+        assert_eq!(velocity(16, milli_rpm).unwrap().code(), code);
+        assert!(compare_sample_count(milli_rpm).is_none());
+        for command in [
+            format!("LISTEN 12ab34cd 1 {rpm} ref"),
+            format!("LISTEN 12ab34cd 0 {rpm} toff2"),
+            format!("RUN 12ab34cd 0 16 {rpm} spread 300"),
+            format!("RUN 12ab34cd 0 16 {rpm}"),
+        ] {
+            assert_eq!(parse_command(command.as_bytes(), nonce), None);
+        }
+        for profile in [
+            AcousticProfile::Toff2,
+            AcousticProfile::Toff4,
+            AcousticProfile::Hstrt3,
+            AcousticProfile::Hstrt7,
+            AcousticProfile::Hend2,
+        ] {
+            assert!(acoustic_sample_count(milli_rpm, profile).is_none());
+        }
+    }
+    for rpm in [0, -40, 31, 39, 41, 49, 51, 59, 61, 100] {
+        assert_eq!(
+            parse_command(format!("LISTEN 12ab34cd 0 {rpm} ref").as_bytes(), nonce),
+            None
+        );
+        assert!(acoustic_sample_count(rpm * 1000, AcousticProfile::Reference).is_none());
+    }
+    assert_eq!(acoustic_sample_count(10_000, AcousticProfile::Reference), Some(2997));
+    assert_eq!(acoustic_sample_count(30_000, AcousticProfile::Reference), Some(1024));
+    let mut gate = CommandGate::new(nonce);
+    let mut bytes = b"LISTEN 12ab34cd 0 60 ref\nX".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::TrailingInput)
+    );
+}
