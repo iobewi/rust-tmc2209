@@ -207,7 +207,7 @@ fn main() -> ! {
         halt();
     }
 
-    // 5. Run both motors at 5 rpm for up to two seconds.
+    // 5. Run at 5 rpm, then wait about two seconds after both confirmations.
     // No logging or unchecked error path while enabled.
     left_enable.set_low();
     right_enable.set_low();

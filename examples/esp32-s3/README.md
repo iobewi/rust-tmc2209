@@ -1,23 +1,35 @@
-# ESP32-S3 UART/GPIO probe (TMC-12A)
+# ESP32-S3 examples and qualification firmware
 
 ## Basic usage (default executable)
 
 `basic` is the minimal two-node UART usage example. Build from this directory:
 
 ```sh
-cargo +esp build --release --locked
+cargo +esp build --release --locked --bin basic
 ```
 
-The default target uses 230400 baud, full transcript mode, the existing
+`basic` is selected by default for `cargo run`, not for `cargo build`.
+A build without `--bin` builds all eligible binaries. The configured runner
+flashes the selected firmware; do not use an unqualified `cargo run` command
+for the read-only probe.
+
+`basic` uses 230400 baud, full transcript mode, the existing
 GPIO wiring (TX9 via 1 kOhm, RX8, monitor17, ENN7/13, STEP16/21,
 DIR15/14, BOOT0) and addresses 0/1. VM/VIO must be ready before MCU
-initialization. It initializes and configures both nodes while inhibited,
-then waits for a fresh BOOT press/release. With free wheels and independent
-hardware cutoff, it commands 5 rpm for up to two seconds, inhibits both
-drivers and clears velocity. BOOT requests abort; bus calls are bounded
-but not interruptible. On uncertain write it inhibits and halts without
-retry. No automatic replay. Current and speed are requested values,
-not measured. This is not a safety controller or a real-time stop guarantee.
+initialization. Independently ensure both ENN inputs are inhibited during
+boot and reset, STEP is inhibited during configuration, and SPREAD is low.
+Provide independent hardware power cutoff and local supervision with free
+wheels. The firmware configures both nodes while inhibited, then waits for
+a fresh BOOT press/release. It commands 5 rpm, waits approximately two
+seconds after both sequential writes are confirmed, inhibits both drivers
+and clears velocity. The first motor may start earlier; this is not a
+strict two-second motion limit. BOOT requests abort between transactions
+and during the wait; a brief press during a bus call can be missed.
+On uncertain write it inhibits and halts without retry; the driver may
+retain the last velocity command. The panic handler spins without changing
+GPIO levels: use the independent cutoff on failure. No automatic replay.
+Current and speed are requested values, not measured. This is not a safety
+controller or a real-time stop guarantee.
 
 The example uses the previously exercised 300 mA RMS / 1/16 StealthChop2
 profile and TMC-19D timing hypotheses. D6 physical qualification remains
@@ -26,6 +38,8 @@ independently hardware-qualified. No IMU or qualification logging is used.
 The five existing qualification binaries and their feature selection remain
 unchanged; select them explicitly with `--bin`.
 
+
+## Historical IOIN probe (TMC-12A)
 
 Experimental measurement firmware, not the production adapter. No core
 dependency or source change. No physical PASS is implied by compilation.
@@ -52,7 +66,7 @@ inhibition and STEP inhibition for BOTH drivers, including during reset
 and boot. Firmware sets ENN high and STEP/DIR low on both drivers before
 initializing UART. Never attach a motor for this probe.
 
-Default TMC_READ=true sends exactly one read-only IOIN request per slave
+In `tmc2209-s3-probe`, the default TMC_READ=true sends exactly one read-only IOIN request per slave
 (address 0 then address 1), assuming neither capture aborts. No register
 write or motion command is generated in this mode. Expected request bytes:
 
@@ -65,14 +79,14 @@ GPIO9-to-GPIO8 1 kohm connection and GPIO17 monitor jumper. Never send
 loopback patterns to connected TMC2209 modules. Restore the read-only
 candidate before reconnecting them.
 
-## Build and run
+## Build and run the read-only probe
 
 Install the Espressif Rust toolchain using espup, source its export script,
 and install espflash. From this directory:
 
-    cargo +esp build --release --locked
+    cargo +esp build --release --locked --bin tmc2209-s3-probe
     espflash save-image --chip esp32s3 target/xtensa-esp32s3-none-elf/release/tmc2209-s3-probe probe.bin
-    cargo +esp run --release --locked
+    cargo +esp run --release --locked --bin tmc2209-s3-probe
 
 The nested project deliberately isolates Xtensa and HAL dependencies from
 the root crate. Record cargo +esp --version, rustc +esp --version --verbose,
@@ -94,7 +108,7 @@ GPIO idle observation. UART logging occurs after each timed capture, not
 during it. Compare software observation timestamps with actual wire events;
 they are not hardware capture timestamps.
 
-Default 19200 baud, read-only IOIN requests to addresses 0 and 1.
+The historical probe without rate features uses 19200 baud, read-only IOIN requests to addresses 0 and 1.
 A nominal capture should contain the four transmitted bytes followed by a
 valid eight-byte IOIN reply (05 ff 06, four data bytes, CRC). Independently
 validate CRC and the IOIN VERSION field for each capture. Record the raw
@@ -123,7 +137,7 @@ echo boundary, and continuous-idle guarantees remain TMC-12A obligations.
 
 ## TMC-12B integration candidate
 
-The original probe source and default binary are retained. The nested
+The original probe source and named binary `tmc2209-s3-probe` are retained. The nested
 manifest enables the optional ESP32-S3 adapter in the root crate. To build
 the new integration executable from this directory:
 
@@ -348,7 +362,8 @@ safety qualification. See TMC-18.md for the retained reservation.
 Existing probe and integration binaries support build-time `uart-57600`
 (also enables `uart-bench`); `uart-bench` alone benchmarks the original
 19200 baud. Only UART1 changes; UART0 console stays at its current rate.
-Default builds and all motion binaries remain at 19200 baud.
+Without rate features, the historical probe, integration, motion and
+vibration binaries retain their 19200 baud profiles; `basic` uses 230400.
 
 `cargo +esp build --release --locked --bin integration --features uart-57600`
 
@@ -384,8 +399,8 @@ The firmware keeps both motors inhibited. No motor use based on a benchmark PASS
 
 Use `--features uart-230400` or `--features uart-460800` on the same
 probe and integration binaries. Both enable uart-bench. Combining
-features selects the highest baud. UART0 and every motion binary
-remain unchanged. Full transcript mode is used at 115200 and above.
+features selects the highest baud. UART0 and the historical motion and vibration profiles
+remain unchanged by these benchmark features. Full transcript mode is used at 115200 and above.
 Recovery windows: 3940 us (230400), 3380 us (460800); fixed guards
 unchanged and unqualified. Run 230400 first and proceed to 460800
 only after successful qualification and operator authorization.
@@ -407,10 +422,10 @@ remain independently inhibited and no motor operation is qualified.
 
 Production features force 230400 for integration/probe even when
 combined with other rate features. Only the explicit motion feature
-changes vibration's UART1 profile. Default remains unchanged.
+changes vibration's UART1 profile. Historical no-feature profiles remain unchanged.
 Independent D-R1 functional PASS on 5df7f71: 20 warm and 10 cold starts,
 100000 primary endurance operations in 48.9 min, recovery, motion and STOP.
-Select the explicit production features for the IOBEWI reference; defaults
-remain unchanged. Physical D6 remains BLOCKED, IMU disturbance unresolved.
+Select the explicit production features for the historical qualification
+binaries; `basic` independently uses the 230400 reference profile. Physical D6 remains BLOCKED, IMU disturbance unresolved.
 Ensure VM/VIO ready before MCU initialization. See the
 [final report and limitations](../../qualification/TMC-19.md#final-report-and-closure--tmc-19d-r1).

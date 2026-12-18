@@ -2,7 +2,7 @@
 
 Independent, hardware-agnostic Rust driver for the Trinamic TMC2209 stepper motor driver.
 
-**Status:** TMC-00–11 independently software-qualified. Experimental ESP32-S3 adapter: TMC-12B nominal dialogue PASS (20/20 starts); physical transport guarantees remain unqualified. TMC-13 inhibited configuration PASS (5/5 starts, 260 application writes); TMC-14 observed motor motion; TMC-15/16 experimental vibration and operating-point comparisons completed (not a production qualification). TMC-17 acoustic investigation concluded; [TMC-18](qualification/TMC-18.md) qualified functional velocity control, ramps, reversal and dual-motor commands, with mechanical reservations. [TMC-19D-R1](qualification/TMC-19.md#final-report-and-closure--tmc-19d-r1) passed functional qualification at 230400 baud (30 starts, 100000 primary endurance operations); this is the IOBEWI bench reference, not a physical production guarantee. Defaults remain unchanged.
+**Status:** TMC-00–11 independently software-qualified. Experimental ESP32-S3 adapter: TMC-12B nominal dialogue PASS (20/20 starts); physical transport guarantees remain unqualified. TMC-13 inhibited configuration PASS (5/5 starts, 260 application writes); TMC-14 observed motor motion; TMC-15/16 experimental vibration and operating-point comparisons completed (not a production qualification). TMC-17 acoustic investigation concluded; [TMC-18](qualification/TMC-18.md) qualified functional velocity control, ramps, reversal and dual-motor commands, with mechanical reservations. [TMC-19D-R1](qualification/TMC-19.md#final-report-and-closure--tmc-19d-r1) passed functional qualification at 230400 baud (30 starts, 100000 primary endurance operations); this is the IOBEWI bench reference, not a physical production guarantee. Historical executable UART profiles remain unchanged.
 
 ## Design goals
 
@@ -37,9 +37,12 @@ to the application's own torque and vibration requirements. See
 ## Basic ESP32-S3 example
 
 The [basic example](examples/esp32-s3/README.md#basic-usage-default-executable)
-is the default executable of the ESP32-S3 example package. It demonstrates
+is the default `cargo run` executable of the ESP32-S3 example package. It demonstrates
 initialization, configuration and a one-shot velocity command at 230400 baud.
-The generic crate and historical qualification executables are unchanged.
+Build only this example with `cargo +esp build --release --locked --bin basic`
+from `examples/esp32-s3`. Always select the historical probe explicitly
+with `--bin tmc2209-s3-probe`. The generic crate and historical qualification
+executables are unchanged.
 
 ## Development
 
