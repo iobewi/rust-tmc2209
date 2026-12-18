@@ -1187,11 +1187,7 @@ impl Bench<'_> {
         let mut end_us = 0;
         info!(
             "{}_BEGIN node={} writes={} period_us={} hold_us={}",
-            label,
-            node,
-            N,
-            RAMP_PERIOD_US,
-            RAMP_HOLD_US
+            label, node, N, RAMP_PERIOD_US, RAMP_HOLD_US
         );
         let result: Result<(), DynamicError> = (|| {
             check_abort(&mut self.console)?;
@@ -1200,8 +1196,7 @@ impl Bench<'_> {
             observations[0] = ramp_observe(&mut self.bus, &mut self.console, address)?;
             let mut next_start = None;
             for (index, (record, word)) in records.iter_mut().zip(words).enumerate() {
-                let (dwell_us, count) =
-                    step(index).ok_or(MotionError::Schedule)?;
+                let (dwell_us, count) = step(index).ok_or(MotionError::Schedule)?;
                 check_abort(&mut self.console)?;
                 let start_us = now_us();
                 if let Some(target) = next_start {
@@ -1295,10 +1290,7 @@ impl Bench<'_> {
             require("ramp writes", confirmed == N as u32);
             for (index, record) in records.into_iter().enumerate() {
                 let record = must("ramp record", record.ok_or(MotionError::SampleTiming));
-                let (_, count) = must(
-                    "ramp step",
-                    step(index).ok_or(MotionError::Schedule),
-                );
+                let (_, count) = must("ramp step", step(index).ok_or(MotionError::Schedule));
                 info!("{}_STEP index={} rpm={} code={} start_us={} confirmed_us={} first_us={} duration_us={} samples={} min_gap={} max_gap={}",
                     label, index, speeds[index], codes[index], record.start_us, record.confirmed_us, record.first_us,
                     record.duration_us, count, record.min_gap_us, record.max_gap_us);
@@ -1311,7 +1303,9 @@ impl Bench<'_> {
                     );
                 }
             }
-            for (index, (ioin, tstep)) in observations.into_iter().take(observation_count).enumerate() {
+            for (index, (ioin, tstep)) in
+                observations.into_iter().take(observation_count).enumerate()
+            {
                 info!(
                     "{}_OBS point={} IOIN={:08x} TSTEP={:08x}",
                     label, index, ioin, tstep
