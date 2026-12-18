@@ -457,7 +457,10 @@ fn tmc17_phase_c_extends_only_left_reference_listen() {
                 profile: AcousticProfile::Reference,
             })
         );
-        assert_eq!(acoustic_sample_count(milli_rpm, AcousticProfile::Reference), Some(SAMPLE_COUNT));
+        assert_eq!(
+            acoustic_sample_count(milli_rpm, AcousticProfile::Reference),
+            Some(SAMPLE_COUNT)
+        );
         assert_eq!(velocity(16, milli_rpm).unwrap().code(), code);
         assert!(compare_sample_count(milli_rpm).is_none());
         for command in [
@@ -485,8 +488,14 @@ fn tmc17_phase_c_extends_only_left_reference_listen() {
         );
         assert!(acoustic_sample_count(rpm * 1000, AcousticProfile::Reference).is_none());
     }
-    assert_eq!(acoustic_sample_count(10_000, AcousticProfile::Reference), Some(2997));
-    assert_eq!(acoustic_sample_count(30_000, AcousticProfile::Reference), Some(1024));
+    assert_eq!(
+        acoustic_sample_count(10_000, AcousticProfile::Reference),
+        Some(2997)
+    );
+    assert_eq!(
+        acoustic_sample_count(30_000, AcousticProfile::Reference),
+        Some(1024)
+    );
     let mut gate = CommandGate::new(nonce);
     let mut bytes = b"LISTEN 12ab34cd 0 60 ref\nX".iter().copied();
     assert_eq!(
