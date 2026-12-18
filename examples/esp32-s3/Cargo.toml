@@ -9,6 +9,7 @@ default-run = "tmc2209-s3-probe"
 # Inhibited UART benchmark, selectable at build time only.
 uart-bench = []
 uart-57600 = ["uart-bench"]
+uart-115200 = ["uart-bench"]
 
 [dependencies]
 rust-tmc2209 = { path = "../..", features = ["esp32s3"] }

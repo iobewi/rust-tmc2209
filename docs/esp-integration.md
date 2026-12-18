@@ -125,3 +125,34 @@ esp-hal 1.1.1 on S3. A finite hardware synchronization bound (or a bounded
 alternative) remains required; the synchronous transport cannot preempt
 that HAL call. This is a production qualification blocker, not solved by
 the experimental polling budget.
+
+## TMC-19B — optional RX FIFO visibility bound
+
+At 115200 baud the original wire-start cutoff is insufficient with the
+existing delivery and snapshot margins. An opt-in constructor
+`EspUart::new_with_rx_visibility_min` permits a read cutoff at the
+earliest time the first reply byte can become readable in RX FIFO,
+rather than at the earliest start bit. The caller must independently
+justify a lower bound from the first reply start bit to FIFO visibility
+(including receiver sampling, synchronization, timestamp uncertainty,
+and any early/error publication in the supported envelope). The default
+constructor supplies zero, preserving the original wire-start cutoff.
+A nonzero argument is checked against eight minimum master bit periods
+as a sanity limit, not a proof of hardware behavior.
+
+References: [ESP32-S3 TRM](https://documentation.espressif.com/esp32-s3_technical_reference_manual_en.pdf)
+sections 26.3, 26.4.2 and 26.4.3 describe the receiver, FIFO and baud
+generator. [esp-hal 1.1.1 UART source](https://docs.espressif.com/projects/rust/esp-hal/1.1.1/esp32s3/src/esp_hal/uart/mod.rs.html)
+describes reading available bytes from the RX FIFO. Neither establishes
+the specific 64 us lower bound used in the example. This is a new,
+explicit experimental hardware hypothesis, including the absence of an
+early readable partial byte. Arbitrary malformed waveforms and
+unqualified error timing remain outside the supported envelope.
+The adapter still rejects reported RX errors, missed windows and
+overlong snapshots; the model cannot detect a violated physical bound
+merely from a correct set of bytes. No production guarantee.
+
+The new term affects only read requests; it does not depend on observed
+echo values or lengths. The 8-bit reset turnaround, exact echo,
+conservative TxDone + delivery, snapshot duration, full bus guard,
+CRC/IFCNT, no-retry and reset semantics are unchanged.

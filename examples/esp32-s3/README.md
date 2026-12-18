@@ -340,3 +340,14 @@ valid outbound writes (no reply) from reads; only reads require the
 exact echo checks. No bound or guard is reduced. Repeat the inhibited
 19200 reference and accelerated benchmark under the R1 mandate before
 claiming higher-rate support.
+
+### TMC-19B — experimental 115200 baud
+
+Build the same probe and integration with `--features uart-115200`.
+If both rate features are enabled, 115200 takes precedence. Default
+and 57600 profiles retain their original cutoff. Only the 115200
+integration opts into an additional 64 us RX FIFO visibility lower
+bound; this is a hardware hypothesis, not a physical guarantee. No
+fixed guard or snapshot limit is reduced. See the phase B protocol in
+[qualification/TMC-19](../../qualification/TMC-19.md). The firmware
+keeps both motors inhibited. No motor use based on a benchmark PASS.

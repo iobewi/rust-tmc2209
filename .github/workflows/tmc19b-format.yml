@@ -1,0 +1,21 @@
+name: TMC19B candidate checks
+on: push
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cargo fmt --all
+          cargo +stable fmt --all --manifest-path examples/esp32-s3/Cargo.toml
+          echo PATCH_BEGIN
+          git diff -- src tests examples/esp32-s3/src
+          echo PATCH_END
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo test --release --locked
+      - run: cargo check --release --locked --target riscv32imafc-unknown-none-elf
+      - run: cargo build --release --locked --target riscv32imafc-unknown-none-elf
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps

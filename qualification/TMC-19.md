@@ -258,3 +258,106 @@ transport failures and never authorize replay.
    Report min/median/max read, verified write, pair and observed skew.
    Physical timing remains BLOCKED without external instrumentation.
    Leave the board inhibited, control released; do not merge.
+
+## Phase A-R1 result
+
+Independent report on 78a2fd4: PASS functional inhibited dialogue; 105
+tests, Xtensa all default binaries and both benchmark profiles, independent
+oracle 17.6 million frames. 19200 reference and five complete 57600
+starts (one + four MCU resets), all counters and final diagnostics
+conforming. Median IOIN 64.438 / 26.670 ms, verified write 109.477 /
+45.152 ms, paired write 218.949 / 90.301 ms.
+
+Additional cold campaign: VM/VIO power cycle caused automatic MCU boot.
+Both nodes initialized (reset observed/cleared, IFCNT 3), 188 complete
+samples before operator-side reset inadvertently interrupted first boot.
+Next boot completed 200 samples, 20 pairs, +120/+120 and diagnostics.
+Cold initialization PASS; uninterrupted first cold benchmark remains
+INDETERMINATE. No motion; no blind replay. Physical bounds BLOCKED.
+After any physical power cycle read UART history before any reset.
+This procedure reservation carries forward to B.
+
+## Phase B — 115200 baud, experimental FIFO visibility
+
+Same two existing probe/integration binaries; build-time feature
+`uart-115200` includes uart-bench. If both rate features are present,
+115200 takes precedence. Default and 57600 profiles retain their
+wire-start cutoff and unchanged numeric bounds; motion builds remain
+19200. No dependencies, locks, wiring or generic core changes.
+
+| Bound (us unless baud) | 19200 | 57600 | 115200 candidate |
+|---|---:|---:|---:|
+| maximum bit | 60 | 20 | 10 |
+| min master bit | 50 | 17 | 8 |
+| min slave bit | 45 | 15 | 7 |
+| RX visibility lower bound | 0 | 0 | 64 |
+| gaps | 2000 | 2000 | 2000 |
+| margin | 500 | 500 | 500 |
+| delivery | 40 | 40 | 40 |
+| TxDone guard | 5 | 5 | 5 |
+| snapshot | 50 | 20 | 20 |
+| GPIO guard | 10 | 10 | 10 |
+
+With integer microseconds, earliest wire reply is 40*8+8*7 = 376 us.
+Master max 8.75 us and overhead <=12 us are modelling assumptions:
+latest snapshot end 350+12+5+40+20 = 427 us, so the old cut-off
+cannot work under this model. Read capture may instead finish strictly
+before the earliest readable byte, if the UART provides a defensible
+lower bound on RX FIFO visibility. Proposed 64 us = eight receiver
+minimum bit periods yields cutoff 440 us and model slack 13 us.
+This is NOT a measured or specified ESP32-S3 lower bound; the TRM
+describes FIFO buffering, not that quantitative guarantee. It requires
+independent qualification, including conditions where the UART reports
+framing/overflow errors. An early publication violating the assumption
+cannot be ruled out by successful ordinary transactions. No arbitrary
+corruption guarantee. The opt-in constructor checks its sanity limit
+and default zero preserves existing semantics. Do not select this
+profile for motion or production solely on functional evidence.
+
+Source references: see docs/esp-integration.md, TMC-19B. Slave reset
+turnaround remains eight bit times as documented in TMC2209 rev 1.09
+section 4.1.2. No reliance on programmed SENDDELAY=2. Writes retain
+R1 local capture deadline (4540 us); no new delay of any kind.
+Full 5340 us recovery window preserved from timing formula; model
+verified write ~28.8 ms, pair ~57.6 ms, not an acceptance criterion.
+
+### Phase B independent mandate
+
+1. Differential against 78a2fd4: root locked fmt, clippy, debug/release,
+   RISC-V check/build, strict docs. Five existing firmware binaries at
+   default Xtensa plus probe/integration benchmark features (19200,
+   57600, 115200); inspect new opt-in only used by 115200 integration.
+   Check checked arithmetic, zero default, visibility sanity cap, read
+   vs write isolation, delivery and strict snapshot equality/overflow.
+   Independently verify the 376/427/440 us model and its explicit
+   receiver hypothesis; do NOT treat FIFO docs or successful traffic as
+   proof of 64 us. Do not adjust timings on the candidate.
+2. With Lionel's explicit authorization and independent motor
+   inhibition throughout boot/reset, deliver 115200 read-only probe via
+   IDLab, five starts. Expect two identities, exact 4+8 echo/reply bytes,
+   validated CRC, no RX/overflow errors. Record software timings and
+   actual retained/reset configuration. Inability to verify byte
+   visibility physically is BLOCKED, not PASS; a probe PASS only proves
+   dialogue. Stop on first anomaly, no replay.
+3. Re-run 57600 integration once as regression (shared adapter changed).
+   Then run 115200 integration once. Expect RATE_PROFILE baud=115200
+   bit_max=10 master_min=8 slave_min=7 plus unchanged fixed guards,
+   RATE_MODEL read_slack_us=13 write_capture_limit_us=4540
+   rx_visibility_min_us=64, and complete initial diagnostics then 200
+   RATE_SAMPLE, 20 RATE_PAIR, +120/+120 IFCNT, RATE_FINAL and finish.
+   Verify exact counters and peer isolation for each transaction.
+   Compare min/median/max with A-R1. Stop first error, capture precise
+   diagnostic, no retry/fallback/retuning.
+4. Only after complete success, four separately authorized MCU resets.
+   Then one separately authorized true TMC power cycle of VM/VIO with
+   independent inhibition. Coordinate with Lionel and READ UART
+   HISTORY FIRST: the MCU may restart automatically. Do not issue a
+   reset if the boot is running or finished. Require full 200/20 and
+   +120/+120 on that first cold boot; document actual reset evidence,
+   no inferred 64 us or physical turnaround proof. If interrupted,
+   report INDETERMINATE for that cold run. No automatic replay.
+5. Keep motors inhibited, release IDLab control. No motion, no code
+   changes by qualifier, no merge. Physical timing/visibility and
+   production guarantees remain BLOCKED without external evidence.
+   If B is functionally successful, review instrumentation/architecture
+   before C; expansion of this hypothesis is not automatic.

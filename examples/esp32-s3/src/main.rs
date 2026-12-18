@@ -15,7 +15,9 @@ esp_bootloader_esp_idf::esp_app_desc!();
 // Read-only IOIN probing on the installed bus by default.
 // Loopback requires both TMC2209 modules to be physically disconnected.
 const TMC_READ: bool = true;
-const BAUD: u32 = if cfg!(feature = "uart-57600") {
+const BAUD: u32 = if cfg!(feature = "uart-115200") {
+    115_200
+} else if cfg!(feature = "uart-57600") {
     57_600
 } else {
     19_200

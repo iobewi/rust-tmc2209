@@ -30,10 +30,13 @@ const _: () = assert!(iobewi_console::PRIMARY.same(iobewi_console::ConsoleBacken
 mod uart_profile;
 
 use uart_profile::{
-    read_echo_headroom_us, BASELINE, FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US,
+    read_echo_headroom_us, BASELINE, FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US, TURBO,
+    TURBO_MASTER_BIT_MAX_NS,
 };
 
-const PROFILE: uart_profile::Profile = if cfg!(feature = "uart-57600") {
+const PROFILE: uart_profile::Profile = if cfg!(feature = "uart-115200") {
+    TURBO
+} else if cfg!(feature = "uart-57600") {
     FAST
 } else {
     BASELINE
@@ -126,7 +129,15 @@ fn main() -> ! {
         PROFILE.baud, PROFILE.timing.bit, PROFILE.timing.gaps, PROFILE.timing.margin,
         PROFILE.timing.delivery, PROFILE.master_bit_min, PROFILE.slave_bit_min,
         PROFILE.tx_guard, PROFILE.snapshot, PROFILE.gpio_guard);
-    if cfg!(feature = "uart-57600") {
+    if cfg!(feature = "uart-115200") {
+        let read = must(
+            "read echo model",
+            read_echo_headroom_us(PROFILE, TURBO_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US)
+                .ok_or("no window"),
+        );
+        let write = must("write capture limit", PROFILE.timing.wire_window().ok_or("no window"));
+        info!("RATE_MODEL read_slack_us={} write_capture_limit_us={} rx_visibility_min_us={}; hypothetical, not measured", read, write, PROFILE.rx_visibility_min);
+    } else if cfg!(feature = "uart-57600") {
         let read = must(
             "read echo model",
             read_echo_headroom_us(FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US)
@@ -142,7 +153,14 @@ fn main() -> ! {
         );
     }
     let monitor = Input::new(p.GPIO17, InputConfig::default().with_pull(Pull::None));
-    let adapter = must("adapter", EspUart::new(uart, monitor, BOUNDS));
+    let adapter = must(
+        "adapter",
+        if cfg!(feature = "uart-115200") {
+            EspUart::new_with_rx_visibility_min(uart, monitor, BOUNDS, PROFILE.rx_visibility_min)
+        } else {
+            EspUart::new(uart, monitor, BOUNDS)
+        },
+    );
     let timing = adapter.timing();
     let addresses = [
         must("left", Address::new(0)),

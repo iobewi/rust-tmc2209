@@ -12,7 +12,7 @@ use esp_hal::{
 
 use super::{
     echo_capture::{snapshot_valid, Capture, Plan},
-    request::Request,
+    request::{visibility_valid, Request},
 };
 use crate::transport::{EchoEvent, Progress, Tick, Timing, Uart};
 
@@ -82,6 +82,7 @@ pub struct EspUart<'d> {
     uart: HalUart<'d, Blocking>,
     monitor: Flex<'d>,
     bounds: Bounds,
+    rx_visibility_min: Tick,
     phase: Phase,
     active_tx: bool,
     end: Option<Tick>,
@@ -105,6 +106,22 @@ impl<'d> EspUart<'d> {
         monitor: Input<'d>,
         bounds: Bounds,
     ) -> Result<Self, EspError> {
+        Self::new_with_rx_visibility_min(uart, monitor, bounds, 0)
+    }
+
+    /// Opt in to an independently established lower bound (microseconds)
+    /// from a reply start bit to its first byte becoming readable in RX FIFO.
+    /// The receiver must expose no reply data before this bound, including
+    /// any early/error publication in the supported envelope. It is not a
+    /// wire turnaround assumption and must not be inferred from byte count.
+    /// Zero retains the original wire-start cutoff. Nonzero is experimental
+    /// until qualified for the exact UART hardware, framing and clock.
+    pub fn new_with_rx_visibility_min(
+        uart: HalUart<'d, Blocking>,
+        monitor: Input<'d>,
+        bounds: Bounds,
+        rx_visibility_min: Tick,
+    ) -> Result<Self, EspError> {
         if bounds.master_bit_min == 0
             || bounds.slave_bit_min == 0
             || bounds.master_bit_min > bounds.timing.bit
@@ -114,6 +131,7 @@ impl<'d> EspUart<'d> {
             || bounds.gpio_guard == 0
             || bounds.timing.delivery == 0
             || bounds.timing.recovery_window().is_none()
+            || !visibility_valid(bounds.master_bit_min, rx_visibility_min)
         {
             return Err(EspError::Bounds);
         }
@@ -121,6 +139,7 @@ impl<'d> EspUart<'d> {
             uart,
             monitor: monitor.into_flex(),
             bounds,
+            rx_visibility_min,
             phase: Phase::Quiet,
             active_tx: false,
             end: None,
@@ -300,6 +319,7 @@ impl Uart for EspUart<'_> {
                 self.bounds.timing,
                 self.bounds.master_bit_min,
                 self.bounds.slave_bit_min,
+                self.rx_visibility_min,
             )
             .ok_or(EspError::Clock)?;
         self.tx_len = bytes.len();

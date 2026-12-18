@@ -7,6 +7,7 @@ pub struct Profile {
     pub timing: Timing,
     pub master_bit_min: u64,
     pub slave_bit_min: u64,
+    pub rx_visibility_min: u64,
     pub tx_guard: u64,
     pub snapshot: u64,
     pub gpio_guard: u64,
@@ -22,6 +23,7 @@ pub const BASELINE: Profile = Profile {
     },
     master_bit_min: 50,
     slave_bit_min: 45,
+    rx_visibility_min: 0,
     tx_guard: 5,
     snapshot: 50,
     gpio_guard: 10,
@@ -40,6 +42,27 @@ pub const FAST: Profile = Profile {
     },
     master_bit_min: 17,
     slave_bit_min: 15,
+    rx_visibility_min: 0,
+    tx_guard: 5,
+    snapshot: 20,
+    gpio_guard: 10,
+};
+
+// TMC-19B hypothesis: no RX FIFO byte is readable in the first eight
+// receiver bit periods (64 us minimum) after the reply start. This is
+// NOT established by the HAL API, and is not a measured physical bound.
+// All fixed guards and the R1 snapshot limit remain unchanged.
+pub const TURBO: Profile = Profile {
+    baud: 115_200,
+    timing: Timing {
+        bit: 10,
+        gaps: 2_000,
+        margin: 500,
+        delivery: 40,
+    },
+    master_bit_min: 8,
+    slave_bit_min: 7,
+    rx_visibility_min: 64,
     tx_guard: 5,
     snapshot: 20,
     gpio_guard: 10,
@@ -51,8 +74,9 @@ pub const FAST: Profile = Profile {
 // late or overlong snapshots. Never use this model as a wire measurement.
 pub const FAST_MASTER_BIT_MAX_NS: u64 = 17_500;
 pub const FAST_OVERHEAD_US: u64 = 12;
+pub const TURBO_MASTER_BIT_MAX_NS: u64 = 8_750;
 
-/// Positive modelled slack before earliest read reply.
+/// Positive modelled slack before earliest readable reply.
 /// Checked arithmetic and strict cutoff; zero is unavailable.
 pub fn read_echo_headroom_us(
     profile: Profile,
@@ -65,7 +89,8 @@ pub fn read_echo_headroom_us(
     let bits = 40_u64;
     let earliest = bits
         .checked_mul(profile.master_bit_min)?
-        .checked_add(profile.slave_bit_min.checked_mul(8)?)?;
+        .checked_add(profile.slave_bit_min.checked_mul(8)?)?
+        .checked_add(profile.rx_visibility_min)?;
     let latest = bits
         .checked_mul(master_max_ns)?
         .div_ceil(1000)

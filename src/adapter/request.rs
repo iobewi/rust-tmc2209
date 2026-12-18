@@ -21,7 +21,9 @@ impl Request {
         (*checksum == crc8(payload)).then_some(kind)
     }
 
-    /// Reads must preserve the earliest reply even after a slave reset.
+    /// Reads must preserve the earliest readable reply even after a slave reset.
+    /// A nonzero visibility delay is an additional hardware precondition,
+    /// not a change to the minimum wire turnaround.
     /// Intact writes elicit no reply in the exclusive-master envelope.
     /// For writes the existing wire window is only a finite local capture
     /// deadline, not a reply prediction or a relaxation of the bus guard.
@@ -31,13 +33,24 @@ impl Request {
         timing: Timing,
         master_bit_min: Tick,
         slave_bit_min: Tick,
+        rx_visibility_min: Tick,
     ) -> Option<Tick> {
+        if !visibility_valid(master_bit_min, rx_visibility_min) {
+            return None;
+        }
         let window = match self {
             Self::Read => master_bit_min
                 .checked_mul(40)?
-                .checked_add(slave_bit_min.checked_mul(8)?)?,
+                .checked_add(slave_bit_min.checked_mul(8)?)?
+                .checked_add(rx_visibility_min)?,
             Self::Write => timing.wire_window()?,
         };
         start.checked_add(window)
     }
+}
+
+// Limit opt-in to at most eight receiver bit periods. This is a sanity
+// check, not evidence that the hardware actually provides the bound.
+pub(super) fn visibility_valid(master_bit_min: Tick, visibility: Tick) -> bool {
+    visibility == 0 || master_bit_min.checked_mul(8).is_some_and(|max| visibility <= max)
 }
