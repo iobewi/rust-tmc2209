@@ -34,9 +34,10 @@ use uart_profile::{
     RATE_460800, TURBO,
 };
 
-const PROFILE: uart_profile::Profile = if cfg!(feature = "uart-460800") {
+const PRODUCTION_TEST: bool = cfg!(feature = "uart-production");
+const PROFILE: uart_profile::Profile = if cfg!(feature = "uart-460800") && !PRODUCTION_TEST {
     RATE_460800
-} else if cfg!(feature = "uart-230400") {
+} else if PRODUCTION_TEST || cfg!(feature = "uart-230400") {
     RATE_230400
 } else if cfg!(feature = "uart-115200") {
     TURBO
@@ -169,10 +170,17 @@ fn main() -> ! {
         must("left", Address::new(0)),
         must("right", Address::new(1)),
     ];
+    let transport = Transport::new(adapter);
+    #[cfg(feature = "uart-production-recovery")]
+    let transport = {
+        let mut transport = transport;
+        recover_absent(&mut transport);
+        transport
+    };
     let mut bus = must(
         "bus",
         Bus::new(
-            Transport::new(adapter),
+            transport,
             &addresses,
             timing,
             if TRANSCRIPT {
@@ -184,6 +192,8 @@ fn main() -> ! {
     );
 
     must("initialize", bus.initialize(budget()));
+    #[cfg(feature = "uart-production-recovery")]
+    recover_budget(&mut bus, addresses[0]);
     info!("BUS state={:?}", bus.state());
 
     for address in addresses {
@@ -191,6 +201,14 @@ fn main() -> ! {
         let ifcnt = must("IFCNT", bus.read::<Ifcnt>(address, budget()));
         info!("NODE address={} IOIN={:08x}", address.get(), ioin.raw());
         info!("NODE address={} IFCNT={}", address.get(), ifcnt.count());
+        if PRODUCTION_TEST {
+            info!(
+                "PROD_BOOT node={} initial_reset={:?} IFCNT={}",
+                address.get(),
+                bus.initial_reset(address),
+                ifcnt.count()
+            );
+        }
         if ioin.version() != 0x21
             || ioin.enn() != 1
             || ioin.step() != 0
@@ -296,8 +314,10 @@ fn benchmark(bus: &mut Bus<EspUart<'_>>, addresses: [Address; 2]) {
         }
     }
 
-    const ROUNDS: usize = 100;
-    const PAIRS: usize = 20;
+    const SOAK: bool = cfg!(feature = "uart-production-soak");
+    const ROUNDS: usize = if SOAK { 25_000 } else { 100 };
+    const PAIRS: usize = if SOAK { 0 } else { 20 };
+    const CHECKPOINT: usize = 100;
     // Typed zero, no movement and no other register configuration.
     let zero = must("benchmark VACTUAL zero", Vactual::from_write(0));
     let mut expected = counters(bus, addresses);
@@ -305,6 +325,10 @@ fn benchmark(bus: &mut Bus<EspUart<'_>>, addresses: [Address; 2]) {
         "RATE_BEGIN rounds={} pairs={} left={} right={}",
         ROUNDS, PAIRS, expected[0], expected[1]
     );
+    let soak_start = now();
+    if SOAK {
+        info!("SOAK_BEGIN reads=50000 writes=50000 checkpoint_rounds={}", CHECKPOINT);
+    }
     for round in 0..ROUNDS {
         for (node, address) in addresses.into_iter().enumerate() {
             let start = now();
@@ -316,15 +340,28 @@ fn benchmark(bus: &mut Bus<EspUart<'_>>, addresses: [Address; 2]) {
             let write_end = now();
             expected[node] = (expected[node] + 1) & 0xff;
             verify_counts(bus, addresses, expected);
+            if !SOAK {
+                info!(
+                    "RATE_SAMPLE round={} node={} IOIN={:08x} read_us={} write_us={} left={} right={}",
+                    round,
+                    node,
+                    ioin.raw(),
+                    elapsed(start, end),
+                    elapsed(write_start, write_end),
+                    expected[0],
+                    expected[1]
+                );
+            }
+        }
+        if SOAK && (round + 1).is_multiple_of(CHECKPOINT) {
             info!(
-                "RATE_SAMPLE round={} node={} IOIN={:08x} read_us={} write_us={} left={} right={}",
-                round,
-                node,
-                ioin.raw(),
-                elapsed(start, end),
-                elapsed(write_start, write_end),
+                "SOAK_CHECK round={} reads={} writes={} left={} right={} elapsed_us={}",
+                round + 1,
+                (round + 1) * 2,
+                (round + 1) * 2,
                 expected[0],
-                expected[1]
+                expected[1],
+                elapsed(soak_start, now())
             );
         }
     }
@@ -391,8 +428,112 @@ fn benchmark(bus: &mut Bus<EspUart<'_>>, addresses: [Address; 2]) {
             raw.driver.raw()
         );
     }
+    if SOAK {
+        info!(
+            "SOAK_FINISHED reads={} writes={} elapsed_us={}; motors inhibited",
+            ROUNDS * 2,
+            ROUNDS * 2,
+            elapsed(soak_start, now())
+        );
+    }
     info!(
         "RATE_FINISHED rounds={} pairs={} left={} right={}; motors inhibited",
         ROUNDS, PAIRS, expected[0], expected[1]
     );
+}
+
+// Negative test of the actual hardware transcript and recovery guard.
+// Node 2 must be independently confirmed absent; no write to it.
+#[cfg(feature = "uart-production-recovery")]
+fn recover_absent(transport: &mut Transport<EspUart<'_>>) {
+    use rust_tmc2209::{
+        datagram::{read_request, RegisterAddress},
+        transport::{Error, Limit},
+    };
+
+    let limit = || {
+        let b = budget();
+        Limit {
+            deadline: b.deadline,
+            polls: b.stage_polls,
+        }
+    };
+    let frame = read_request(
+        must("absent address", Address::new(2)),
+        must("IOIN address", RegisterAddress::new(6)),
+    );
+    let wire = must("wire window", PROFILE.timing.wire_window().ok_or("overflow"));
+    let recovery = must(
+        "recovery window",
+        PROFILE.timing.recovery_window().ok_or("overflow"),
+    );
+    let window = |end: u64| {
+        let from = must("wire deadline", end.checked_add(wire).ok_or("overflow"));
+        let delivery = must(
+            "recovery deadline",
+            end.checked_add(recovery).ok_or("overflow"),
+        );
+        let idle_end = must(
+            "idle deadline",
+            delivery.checked_sub(PROFILE.timing.delivery).ok_or("overflow"),
+        );
+        (from, idle_end, delivery)
+    };
+    must("absent arm", transport.arm_rx(limit()));
+    must("absent read request", transport.write_all(&frame, limit()));
+    let end = must("absent tx complete", transport.tx_complete(limit()));
+    let (from, idle_end, delivery) = window(end);
+    let result = transport.transcript(&frame, &mut [0; 8], from, idle_end, delivery, limit());
+    if !matches!(
+        result,
+        Err(Error::TranscriptLength {
+            expected: 12,
+            received: 4
+        })
+    ) {
+        error!("FAIL absent expected echo-only: {:?}", result);
+        halt();
+    }
+    let end = must("absent cancel", transport.cancel(limit()));
+    let (from, idle_end, delivery) = window(end);
+    must("absent idle", transport.idle(from, idle_end, limit()));
+    must("absent drain", transport.drain(delivery, limit()));
+    info!("RECOVERY_ABSENT node=2 expected=12 received=4 guard=complete");
+}
+
+// Exercise the Bus state transition, without injecting a motor write or
+// consuming a partial reply. This is a separate software fault from the
+// physical absent-node read above.
+#[cfg(feature = "uart-production-recovery")]
+fn recover_budget(bus: &mut Bus<EspUart<'_>>, address: Address) {
+    use rust_tmc2209::{
+        bus::{BusError, State},
+        transport::Error,
+    };
+
+    let result = bus.read::<Ioin>(
+        address,
+        Budget {
+            total_polls: 0,
+            ..budget()
+        },
+    );
+    if !matches!(result, Err(BusError::Transport(Error::PollBudget)))
+        || bus.state() != State::Recovering
+        || !matches!(bus.read::<Ioin>(address, budget()), Err(BusError::State))
+    {
+        error!("FAIL budget recovery state: {:?}", result);
+        halt();
+    }
+    must("budget recover", bus.recover(budget()));
+    if bus.state() != State::Uninitialized {
+        error!("FAIL recovery not Uninitialized");
+        halt();
+    }
+    must("explicit reinitialize", bus.initialize(budget()));
+    if bus.state() != State::Ready {
+        error!("FAIL recovery not Ready");
+        halt();
+    }
+    info!("RECOVERY_BUDGET rejected=PollBudget recovered=Uninitialized reinitialized=Ready");
 }

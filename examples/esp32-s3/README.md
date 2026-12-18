@@ -364,3 +364,21 @@ unchanged and unqualified. Run 230400 first and proceed to 460800
 only after successful qualification and operator authorization.
 See [TMC-19 phase C](../../qualification/TMC-19.md). Both drivers
 remain independently inhibited and no motor operation is qualified.
+
+
+### TMC-19D — 230400 production candidate (not production qualified)
+
+- `uart-production`: short inhibited integration benchmark and probe
+  at 230400; adds PROD_BOOT reset evidence.
+- `uart-production-soak`: 100000 primary typed operations, compact
+  checkpoints, about 50 min; no movement.
+- `uart-production-recovery`: absent node 2 read, explicit transport
+  recovery and Bus budget-fault recovery, then short benchmark.
+- `uart-production-motion`: existing nonce-gated vibration binary
+  at 230400 transcript mode, no automatic motion; separate operator
+  authorization, supervision and independent cutoff mandatory.
+
+Production features force 230400 for integration/probe even when
+combined with other rate features. Only the explicit motion feature
+changes vibration's UART1 profile. Default remains unchanged.
+Follow [TMC-19 phase D](../../qualification/TMC-19.md) in order.

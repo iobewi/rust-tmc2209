@@ -547,3 +547,132 @@ https://www.analog.com/media/en/technical-documentation/data-sheets/tmc2209_data
    so no proportional speedup is required. Physical bounds remain
    BLOCKED. No motion, arbitrary register writes, firmware changes
    or merge by qualifier. Release IDLab control, keep inhibited.
+
+
+### Phase C independent outcome (0755783)
+
+Reported PASS: 116 host tests, strict doc/RISC-V/Xtensa (five default
+binaries, ten bench images), 115200 regression and both 230400/460800
+probes and integration (five starts each). Each integration run
+200/20, +120/+120 IFCNT, diagnostics and final inhibition.
+Medians in ms (IOIN / verified write / pair):
+115200 17.253/29.095/58.192; 230400 12.539/21.044/42.090;
+460800 10.597/17.719/35.439. Highest-rate cold run not executed.
+Physical timing, signal integrity and lossless FIFO remain BLOCKED.
+
+## Phase D — 230400 production-candidate qualification
+
+Decision: select 230400 as the IOBEWI reference candidate, not an
+already qualified production setting. 460800 improves verified write
+latency only 15.8% over 230400; a wider nominal bit time is a choice
+of margin, not measured noise immunity. Default library/example
+baud remains unchanged. No dependencies, locks, pin or protocol
+changes. Fixed guards unchanged; under the candidate timing,
+wire=3520 us, recovery=3940 us.
+
+Build-time features (existing binaries):
+- `uart-production`: integration/probe at 230400, fixed priority
+  over other selected rate features; short 200/20 benchmark.
+  PROD_BOOT prints per-node initial_reset evidence and IFCNT after
+  initialization. For cold runs independently establish rail discharge
+  and no earlier MCU activity; IFCNT by itself is insufficient.
+- `uart-production-soak`: short benchmark replaced by 25000 rounds
+  over both nodes, each node/lap one typed IOIN read and one verified
+  VACTUAL=0 write = 50000 reads + 50000 writes (100000 primary typed
+  operations; internal and peer-check reads additional). Exact
+  IFCNT +1 target, peer unchanged, checked after EVERY write;
+  modulo 256, expected +25000 per node, modulo delta 168.
+  SOAK_CHECK every 100 rounds (250 lines) after full checkpoints,
+  cumulative read/write counts and elapsed us, SOAK_FINISHED after
+  both final diagnostics. No pairs in soak, no reset or retry.
+  Estimated about 50 minutes using C medians plus logging overhead.
+- `uart-production-recovery`: before normal initialization, read
+  IOIN from independently confirmed absent node 2, require exact
+  TranscriptLength 12/4, no write to absent node. Explicit cancel,
+  fresh idle/delivery guard and drain, then initialize real nodes.
+  Separately inject zero total poll allowance on typed read before
+  any transmission; require Recovering, reject next read, explicit
+  recover -> Uninitialized, reinitialize -> Ready, complete
+  normal short benchmark. These are distinct fault scenarios, not
+  proof of arbitrary physical failure recovery or uncertain-write replay.
+- `uart-production-motion`: only changes the existing vibration
+  binary's UART1 profile to 230400/full transcript; UART0 115200,
+  nonce command gate, STOP/inhibit, motion planning and limits unchanged.
+  No automatic motion. All other motion binaries remain unchanged.
+
+Adapter differential: in transcript mode, cancellation after TX has
+completed takes a fresh conservative completion upper bound at
+observation time. Otherwise the old absolute TX timestamp can place
+the new recovery idle interval in the past (e.g. error after full
+transcript validation). Never claim retrospective idle; use the
+entire existing recovery interval from the new upper bound. No
+additional TX or implicit replay; legacy strict modes unchanged.
+Uncertain write handling remains unchanged. A recovery failure
+must latch Faulted; no automatic reset or retry.
+
+### D independent qualification mandate
+
+1. Audit diff against 0755783. Source/format/Clippy/debug/release,
+   RISC-V, strict docs, all default Xtensa builds, both older and C
+   profiles and four D feature builds. Check combined priority and
+   unchanged defaults. Independently validate the fresh cancellation
+   bound (including error after original guard), no replay, absence
+   read-only and budget fault paths, soak counts, modulo counter
+   arithmetic and checkpoints. Existing host regression unchanged.
+   No physical action until relevant build and audit pass.
+2. With explicit operator authorization, independent motor
+   inhibition throughout boot/reset, run short 230400 integration
+   with `uart-production`, 20 complete warm starts including the
+   first boot (19 authorized MCU resets). Exact 200/20, +120/+120 and
+   final records per start. Require stable identities and no errors.
+   Ten separately authorized true TMC power cycles with ESP/IDLab
+   kept connected if electrical wiring permits; safely isolate
+   powered signals from unpowered I/O if necessary. VM/VIO ready
+   before one authorized MCU reset. Read history before resetting;
+   require a full first boot, PROD_BOOT initial_reset=Some(true)
+   per node with consistent IFCNT, then normal short benchmark.
+   First boot missing/interrupted = INDETERMINATE, not PASS; no
+   automatic replay. If wiring or operator access prevents cold
+   work, report BLOCKED. No claim that bootstrap leaves reset
+   SENDDELAY in place for the first read.
+3. Endurance: one independently authorized inhibited delivery of
+   integration with uart-production-soak. Allow uninterrupted runtime
+   (~50 min); keep connection active, avoid automatic reset/replay.
+   Capture exactly 250 monotonically ordered SOAK_CHECK checkpoints
+   (round 100..25000 step 100), correct modular counters for both,
+   50000 primary reads, 50000 primary verified writes, no failures,
+   SOAK_FINISHED, RATE_FINAL and INTEGRATION_FINISHED. Counter
+   expectation advances +100 per node per checkpoint, +168 modulo
+   overall. Per-write verification occurs in firmware before each
+   checkpoint; compact logs are not independent per-frame evidence.
+   Any missing checkpoint/result = INDETERMINATE.
+4. Recovery: separately authorized inhibited recovery image, confirm
+   no node at address 2 (no cabling manipulation needed on this
+   two-node board). Require RECOVERY_ABSENT 12/4 guard complete
+   and RECOVERY_BUDGET expected error/Uninitialized/Ready before
+   the complete short benchmark. Never blindly replay a write.
+   Optional actual disconnection/corruption test needs safe fixture,
+   separate authorization, power-off wiring unless rated for
+   switching, and independent traces; not implied by absent address.
+5. Motion/EMI: only with independently authorized operator present,
+   wheels free/secured, no contact, independent cutoff and established
+   current/power limits from TMC-14/18. Build existing vibration
+   with uart-production-motion; verify PROD_MOTION and command wait
+   while inhibited. Use existing nonce-gated DUAL lr then rl (one
+   command per explicit approval), both directions and verified
+   VACTUAL+IFCNT/read diagnostics, no faults, operator observation.
+   Separately authorize DUAL + STOP and a new normal command
+   without reset; no automatic restart. Preserve TMC-18E acceptance
+   conditions, limits, and inhibition-before-logging. Do not modify
+   current, speed, or timing during qualification. If unavailable
+   report BLOCKED rather than infer rotation.
+6. Physical production envelope: independently measure actual
+   bit times, TX completion bound, response and idle/delivery
+   bounds, GPIO edge detection and signal integrity (including
+   motor operating states, supply and temperature envelope).
+   Verify bounded HAL errors and FIFO loss/error reporting, plus
+   representative fault conditions. If no analyzer/fixture, mark
+   these BLOCKED and production qualification not established,
+   even on a functional PASS. Stop at first unexpected failure,
+   preserve exact logs, no retry/fallback/retuning. Leave inhibited;
+   no merge or production/default promotion by qualifier.

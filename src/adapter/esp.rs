@@ -468,7 +468,17 @@ impl Uart for EspUart<'_> {
             self.reset_idle();
             self.phase = Phase::Cancelled;
         }
-        self.poll_end()
+        let result = self.poll_end()?;
+        if self.transcript && matches!(result, Progress::Complete(_)) {
+            // A transcript error may be detected only after its entire
+            // original guard has elapsed. Start a fresh conservative
+            // recovery interval, never claim retrospective idle coverage.
+            // poll_end has established that no queued TX remains.
+            let end = Self::clock();
+            self.end = Some(end);
+            return Ok(Progress::Complete(end));
+        }
+        Ok(result)
     }
 
     fn try_idle(&mut self, from: Tick, through: Tick) -> Result<Progress<()>, Self::Error> {

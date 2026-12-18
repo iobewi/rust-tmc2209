@@ -23,8 +23,13 @@ use rust_tmc2209::{
     bus::{Budget, Bus, BusError, State},
     config::PreparedConfig,
     registers::{Chopconf, Gconf, Ifcnt, Ioin, Pwmconf, Tstep, Vactual},
-    transport::{Echo, Timing, Transport},
+    transport::{Echo, Transport},
 };
+
+// Shared profile module also contains the integration-only profiles.
+#[allow(dead_code)]
+#[path = "../uart_profile.rs"]
+mod uart_profile;
 
 #[path = "../session_trace.rs"]
 mod session_trace;
@@ -48,18 +53,19 @@ esp_bootloader_esp_idf::esp_app_desc!();
 const _: () = assert!(iobewi_console::PRIMARY.same(iobewi_console::ConsoleBackend::Uart(0)));
 
 // Hypotheses for this experimental bench only. NOT measured/qualified bounds.
+const PRODUCTION_MOTION: bool = cfg!(feature = "uart-production-motion");
+const PROFILE: uart_profile::Profile = if PRODUCTION_MOTION {
+    uart_profile::RATE_230400
+} else {
+    uart_profile::BASELINE
+};
 const BOUNDS: Bounds = Bounds {
-    timing: Timing {
-        bit: 60,
-        gaps: 2_000,
-        margin: 500,
-        delivery: 40,
-    },
-    master_bit_min: 50,
-    slave_bit_min: 45,
-    tx_guard: 5,
-    snapshot: 50,
-    gpio_guard: 10,
+    timing: PROFILE.timing,
+    master_bit_min: PROFILE.master_bit_min,
+    slave_bit_min: PROFILE.slave_bit_min,
+    tx_guard: PROFILE.tx_guard,
+    snapshot: PROFILE.snapshot,
+    gpio_guard: PROFILE.gpio_guard,
 };
 
 // One complete formatted line, sent over the existing UART0 backend.
@@ -1607,13 +1613,23 @@ fn main() -> ! {
     .with_rx(p.GPIO44);
     let uart = must(
         "uart",
-        Uart::new(p.UART1, Config::default().with_baudrate(19_200)),
+        Uart::new(p.UART1, Config::default().with_baudrate(PROFILE.baud)),
     )
     .with_tx(p.GPIO9)
     .with_rx(p.GPIO8);
     info!("TMC-18 EXPERIMENTAL: VACTUAL and STEP/DIR, explicit serial commands");
     let monitor = Input::new(p.GPIO17, InputConfig::default().with_pull(Pull::None));
-    let adapter = must("adapter", EspUart::new(uart, monitor, BOUNDS));
+    if PRODUCTION_MOTION {
+        info!("PROD_MOTION baud=230400 mode=transcript; experimental");
+    }
+    let adapter = must(
+        "adapter",
+        if PRODUCTION_MOTION {
+            EspUart::new_with_transcript(uart, monitor, BOUNDS)
+        } else {
+            EspUart::new(uart, monitor, BOUNDS)
+        },
+    );
     let timing = adapter.timing();
     let addresses = [
         must("left", Address::new(0)),
@@ -1621,7 +1637,16 @@ fn main() -> ! {
     ];
     let mut bus = must(
         "bus",
-        Bus::new(Transport::new(adapter), &addresses, timing, Echo::Present),
+        Bus::new(
+            Transport::new(adapter),
+            &addresses,
+            timing,
+            if PRODUCTION_MOTION {
+                Echo::Transcript
+            } else {
+                Echo::Present
+            },
+        ),
     );
 
     let i2c = must(
