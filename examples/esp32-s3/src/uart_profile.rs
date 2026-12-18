@@ -29,7 +29,7 @@ pub const BASELINE: Profile = Profile {
 
 // Candidate assumptions, NOT wire measurements. Keep the existing absolute
 // gap, margin, delivery, TxDone and GPIO guards; enforce a shorter snapshot
-// in the unchanged adapter. Reset turnaround remains eight slave bits.
+// in the adapter. Read reset turnaround remains eight slave bits.
 pub const FAST: Profile = Profile {
     baud: 57_600,
     timing: Timing {
@@ -52,18 +52,17 @@ pub const FAST: Profile = Profile {
 pub const FAST_MASTER_BIT_MAX_NS: u64 = 17_500;
 pub const FAST_OVERHEAD_US: u64 = 12;
 
-/// Positive modelled slack before earliest reply for the two supported
-/// frame lengths. Checked arithmetic and strict cutoff; zero is unavailable.
-pub fn echo_headroom_us(
+/// Positive modelled slack before earliest read reply.
+/// Checked arithmetic and strict cutoff; zero is unavailable.
+pub fn read_echo_headroom_us(
     profile: Profile,
-    bytes: u64,
     master_max_ns: u64,
     overhead_us: u64,
 ) -> Option<u64> {
-    if !matches!(bytes, 4 | 8) || master_max_ns == 0 {
+    if master_max_ns == 0 {
         return None;
     }
-    let bits = bytes.checked_mul(10)?;
+    let bits = 40_u64;
     let earliest = bits
         .checked_mul(profile.master_bit_min)?
         .checked_add(profile.slave_bit_min.checked_mul(8)?)?;

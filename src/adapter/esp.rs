@@ -10,7 +10,7 @@ use esp_hal::{
     Blocking,
 };
 
-use super::echo_capture::{snapshot_valid, Capture, Plan};
+use super::{echo_capture::{snapshot_valid, Capture, Plan}, request::Request};
 use crate::transport::{EchoEvent, Progress, Tick, Timing, Uart};
 
 /// All values are microseconds. The adapter has no qualified default bounds.
@@ -40,6 +40,20 @@ pub enum EspError {
     StaleTxDone,
     PartialTx,
     IdleUnproven,
+    InvalidRequest,
+    EchoWindowMissed {
+        tx_len: usize,
+        now: Tick,
+        cutoff: Tick,
+        end: Option<Tick>,
+    },
+    EchoSnapshotInvalid {
+        tx_len: usize,
+        before: Tick,
+        after: Tick,
+        cutoff: Tick,
+        snapshot: Tick,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -73,6 +87,8 @@ pub struct EspUart<'d> {
     echo_len: usize,
     echo_pos: usize,
     capture: Capture,
+    capture_error: Option<EspError>,
+    tx_len: usize,
     idle_interval: Option<(Tick, Tick)>,
     idle_armed: bool,
 }
@@ -110,6 +126,8 @@ impl<'d> EspUart<'d> {
             echo_len: 0,
             echo_pos: 0,
             capture: Capture::Collecting,
+            capture_error: None,
+            tx_len: 0,
             idle_interval: None,
             idle_armed: false,
         })
@@ -177,6 +195,12 @@ impl<'d> EspUart<'d> {
             Plan::Wait => return Ok(()),
             Plan::Missed => {
                 self.capture = Capture::Unavailable;
+                self.capture_error = Some(EspError::EchoWindowMissed {
+                    tx_len: self.tx_len,
+                    now: before,
+                    cutoff: self.cutoff,
+                    end: self.end,
+                });
                 return Ok(());
             }
             Plan::Collect | Plan::Finalize => {}
@@ -192,27 +216,17 @@ impl<'d> EspUart<'d> {
         self.echo_len += count;
         if !snapshot_valid(before, after, self.cutoff, self.bounds.snapshot) {
             self.capture = Capture::Unavailable;
+            self.capture_error = Some(EspError::EchoSnapshotInvalid {
+                tx_len: self.tx_len,
+                before,
+                after,
+                cutoff: self.cutoff,
+                snapshot: self.bounds.snapshot,
+            });
         } else if plan == Plan::Finalize {
             self.capture = Capture::Complete;
         }
         Ok(())
-    }
-
-    fn earliest_reply(&self, start: Tick, len: usize) -> Result<Tick, EspError> {
-        // Supported profile: one master, no unsolicited traffic, four-byte
-        // read or eight-byte write. Minimum turnaround is eight slave bits.
-        let bits = if len == 4 { 40 } else { 80 };
-        let request = self
-            .bounds
-            .master_bit_min
-            .checked_mul(bits)
-            .ok_or(EspError::Clock)?;
-        let turnaround = self
-            .bounds
-            .slave_bit_min
-            .checked_mul(8)
-            .ok_or(EspError::Clock)?;
-        Self::add(Self::add(start, request)?, turnaround)
     }
 
     fn reset_idle(&mut self) {
@@ -258,14 +272,17 @@ impl Uart for EspUart<'_> {
         self.echo_len = 0;
         self.echo_pos = 0;
         self.capture = Capture::Collecting;
+        self.capture_error = None;
+        self.tx_len = 0;
         self.phase = Phase::Armed;
         Ok(())
     }
 
     fn try_write(&mut self, bytes: &[u8]) -> Result<usize, Self::Error> {
-        if self.phase != Phase::Armed || !matches!(bytes.len(), 4 | 8) {
+        if self.phase != Phase::Armed {
             return Err(EspError::State);
         }
+        let request = Request::parse(bytes).ok_or(EspError::InvalidRequest)?;
         if !self.uart.write_ready() {
             return Ok(0);
         }
@@ -274,7 +291,13 @@ impl Uart for EspUart<'_> {
             self.phase = Phase::Failed;
             return Err(EspError::StaleTxDone);
         }
-        self.cutoff = self.earliest_reply(Self::clock(), bytes.len())?;
+        self.cutoff = request.cutoff(
+            Self::clock(),
+            self.bounds.timing,
+            self.bounds.master_bit_min,
+            self.bounds.slave_bit_min,
+        ).ok_or(EspError::Clock)?;
+        self.tx_len = bytes.len();
         // Mark potential effects before invoking the HAL.
         self.active_tx = true;
         self.phase = Phase::Sending;
@@ -314,6 +337,9 @@ impl Uart for EspUart<'_> {
         }
         if self.capture != Capture::Complete {
             self.phase = Phase::Failed;
+            if let Some(error) = self.capture_error.take() {
+                return Err(error);
+            }
             return Ok(EchoEvent::Unavailable);
         }
         if self.echo_pos < self.echo_len {
@@ -395,6 +421,8 @@ impl Uart for EspUart<'_> {
         self.echo_len = 0;
         self.echo_pos = 0;
         self.capture = Capture::Collecting;
+        self.capture_error = None;
+        self.tx_len = 0;
         self.phase = Phase::Quiet;
         Ok(Progress::Complete(()))
     }

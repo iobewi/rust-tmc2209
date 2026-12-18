@@ -89,10 +89,17 @@ wire, which does not elicit a reply.
 Echo is collected into a nine-byte staging buffer during TX completion
 polling whenever RX has data. A final snapshot is taken during the same
 polling stage, after the conservative TxDone bound plus delivery, even
-if the FIFO appears empty. Each snapshot must fit entirely before the
-unchanged earliest possible reply boundary. No staged bytes are published
-until that final snapshot succeeds. A missed window returns Unavailable,
-never guessed echo based on bytes or count. The caller's snapshot bound
+if the FIFO appears empty. Each read snapshot must fit entirely before the earliest possible reply
+boundary, using the reset turnaround. TMC-19A-R1 distinguishes validated
+outbound write datagrams: intact writes have no reply, so their snapshots
+use a finite local deadline (submission timestamp + existing wire window)
+without a fictitious read turnaround. Frame shape, address, direction
+and CRC are checked before transmission. Both kinds still require the
+same TxDone, delivery, snapshot and exact echo checks; the subsequent
+bus guard is unchanged. No staged bytes are published
+until that final snapshot succeeds. A missed window fails closed, never guessed echo based on bytes or count.
+An expired capture window or invalid snapshot is reported with its timing
+and transmitted length via EspError; no output occurs inside the adapter. The caller's snapshot bound
 must cover preemption and HAL execution; a measured overrun invalidates
 the candidate profile and transaction. A ninth classified byte is extra
 echo. Cancellation never continues echo capture and recovery clears

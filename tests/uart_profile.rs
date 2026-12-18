@@ -1,7 +1,7 @@
 #[path = "../examples/esp32-s3/src/uart_profile.rs"]
 mod uart_profile;
 
-use uart_profile::{echo_headroom_us, BASELINE, FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US};
+use uart_profile::{read_echo_headroom_us, BASELINE, FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US};
 
 #[test]
 fn tmc19a_profiles_preserve_fixed_guards_and_reset_turnaround_model() {
@@ -16,27 +16,22 @@ fn tmc19a_profiles_preserve_fixed_guards_and_reset_turnaround_model() {
     assert_eq!(FAST.gpio_guard, BASELINE.gpio_guard);
     assert_eq!(FAST.snapshot, 20);
     assert_eq!(
-        echo_headroom_us(FAST, 4, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US),
+        read_echo_headroom_us(FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US),
         Some(23)
     );
-    assert_eq!(
-        echo_headroom_us(FAST, 8, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US),
-        Some(3)
-    );
+    assert_eq!(FAST.timing.wire_window(), Some(6_580));
 }
 
 #[test]
 fn tmc19a_model_rejects_missed_boundary_and_overflow() {
-    assert_eq!(echo_headroom_us(FAST, 8, FAST_MASTER_BIT_MAX_NS, 15), None);
-    assert_eq!(echo_headroom_us(FAST, 8, FAST_MASTER_BIT_MAX_NS, 16), None);
-    assert_eq!(echo_headroom_us(FAST, 4, 20_000, FAST_OVERHEAD_US), None);
+    assert_eq!(read_echo_headroom_us(FAST, FAST_MASTER_BIT_MAX_NS, 34), Some(1));
+    assert_eq!(read_echo_headroom_us(FAST, FAST_MASTER_BIT_MAX_NS, 35), None);
+    assert_eq!(read_echo_headroom_us(FAST, FAST_MASTER_BIT_MAX_NS, 36), None);
+    assert_eq!(read_echo_headroom_us(FAST, 20_000, FAST_OVERHEAD_US), None);
+    assert_eq!(read_echo_headroom_us(FAST, 0, FAST_OVERHEAD_US), None);
+    assert_eq!(read_echo_headroom_us(FAST, u64::MAX, FAST_OVERHEAD_US), None);
     assert_eq!(
-        echo_headroom_us(FAST, 5, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US),
-        None
-    );
-    assert_eq!(echo_headroom_us(FAST, 4, u64::MAX, FAST_OVERHEAD_US), None);
-    assert_eq!(
-        echo_headroom_us(FAST, 4, FAST_MASTER_BIT_MAX_NS, u64::MAX),
+        read_echo_headroom_us(FAST, FAST_MASTER_BIT_MAX_NS, u64::MAX),
         None
     );
 }

@@ -332,3 +332,11 @@ counter checks, followed by 20 alternating-order pairs. All higher-rate
 bounds are experimental; a missed echo window halts, never retries.
 Use the read-only existing tmc2209-s3-probe first, also built with
 uart-57600. See [TMC-19](../../qualification/TMC-19.md).
+
+TMC-19A-R1: the original 57600 integration failed its bootstrap echo
+window despite a passing read-only probe. The adapter now distinguishes
+valid outbound writes (no reply) from reads; only reads require the
+8-bit reset reply cutoff. Both enforce TxDone, delivery, snapshot and
+exact echo checks. No bound or guard is reduced. Repeat the inhibited
+19200 reference and accelerated benchmark under the R1 mandate before
+claiming higher-rate support.

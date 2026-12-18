@@ -189,3 +189,72 @@ based on this estimate alone.
 
 No motion or default baud change in this phase. New rates remain
 experimental options. Proceed to TMC-19B only after reviewing results.
+
+## TMC-19A-R1 — differential correction after failed initialization
+
+Independent TMC-19A on cd2ff0c: software PASS (100 tests), read-only
+57600 probe PASS (5 starts, both nodes); 19200 reference PASS (200
+samples, 20 pairs, +120 IFCNT per node). Median IOIN 64.413 ms,
+verified write 109.443 ms, pair 218.886 ms. Accelerated integration
+FAIL on first bootstrap write with EchoBoundaryUnavailable. No
+RATE_BEGIN, retry or further reset. The probe observed retained
+SENDDELAY; slave reset/default turnaround remains untested. Exact
+reason for original snapshot failure was not observed.
+
+R1 supersedes the phase A model and its unchanged-adapter assertion:
+a valid outbound 8-byte write does not elicit a reply within the
+existing intact-request, exclusive-master, no-unsolicited-traffic
+envelope. Validate sync, node address, direction, length and CRC
+before UART submission. Reject malformed or unsupported frames.
+A read keeps exactly the original earliest reply formula
+(submission + 40 master-min bits + 8 slave-min bits), even after reset.
+An intact write uses a finite local capture cutoff at submission +
+Timing::wire_window() (6580 us fast, 14740 us baseline); this is a
+deadline, not a physical reply bound. Both require conservative TxDone
+plus delivery before finalizing, enforce the unchanged per-snapshot
+duration and strict cutoff, and verify exact echo and its terminating
+boundary in Transport. Never classify RX by content/count. The full
+generic bus guard, IFCNT, GSTAT, drain, idle, cancellation and no-replay
+semantics are unchanged. No claim for arbitrary corruption into a
+different valid read request or unsolicited traffic.
+
+The 3 us write reply slack is removed as inapplicable. The 23 us read
+model remains hypothetical. No timing constants, dependencies, locks,
+generic core, wiring or motion firmware changed. The ESP adapter now
+returns detailed EchoWindowMissed or EchoSnapshotInvalid errors with
+transmitted length, timestamps and cutoff/bound, instead of an opaque
+Unavailable for those two failures. No logging inside UART operations.
+InvalidRequest is rejected before HAL submission. New errors remain
+transport failures and never authorize replay.
+
+### R1 mandate (supersedes conflicting instructions above)
+
+1. Qualify only the exact R1 candidate, differential against cd2ff0c.
+   Audit the outbound classification, read cutoff, finite write cutoff,
+   TxDone + delivery, exact echo and unchanged full guard. Exercise
+   malformed direction, length, address, CRC, arithmetic overflow,
+   strict cutoff equality, snapshot duration, missing/extra echo and
+   no-replay behavior. Existing root tests plus new UART request tests;
+   fmt, clippy, debug/release, RISC-V, strict docs. Build all existing
+   example binaries at default 19200, plus the two integration benchmark
+   rates with locked Xtensa tools. No new binary; unchanged sonde.
+2. Repeat the inhibited 19200 benchmark on R1 (adapter changed for both
+   rates); require complete 200 RATE_SAMPLE, 20 RATE_PAIR, +120/+120
+   IFCNT and final diagnostic records. Compare medians with cd2ff0c.
+   No physical action without the operator's authorization and independent
+   motor power isolation/inhibition, including during reset. IDLab only.
+3. Run accelerated integration once at 57600 with the same precautions.
+   RATE_MODEL read_slack_us=23 write_capture_limit_us=6580; this is
+   modelling, not wire evidence. All the same acceptance criteria as
+   phase A. On first failure, preserve exact detailed error (tx_len,
+   timestamps, cutoff and snapshot bound); distinguish missed window
+   from snapshot invalidity, or report other exact cause. No retry,
+   no adjustment of bounds, no fallback. Do not send further commands.
+4. Only after a complete PASS, four individually authorized MCU resets
+   with the TMCs still powered. If safely feasible, separately request
+   explicit permission for a TMC power cycle to exercise reset
+   turnaround; record actual coverage. No motion. Existing probe
+   results carry forward since its source and baud are unchanged.
+   Report min/median/max read, verified write, pair and observed skew.
+   Physical timing remains BLOCKED without external instrumentation.
+   Leave the board inhibited, control released; do not merge.

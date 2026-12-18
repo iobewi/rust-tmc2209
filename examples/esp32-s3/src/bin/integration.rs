@@ -29,7 +29,7 @@ const _: () = assert!(iobewi_console::PRIMARY.same(iobewi_console::ConsoleBacken
 #[path = "../uart_profile.rs"]
 mod uart_profile;
 
-use uart_profile::{echo_headroom_us, BASELINE, FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US};
+use uart_profile::{read_echo_headroom_us, BASELINE, FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US};
 
 const PROFILE: uart_profile::Profile = if cfg!(feature = "uart-57600") {
     FAST
@@ -127,14 +127,14 @@ fn main() -> ! {
     if cfg!(feature = "uart-57600") {
         let read = must(
             "read echo model",
-            echo_headroom_us(FAST, 4, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US).ok_or("no window"),
+            read_echo_headroom_us(FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US).ok_or("no window"),
         );
         let write = must(
-            "write echo model",
-            echo_headroom_us(FAST, 8, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US).ok_or("no window"),
+            "write capture limit",
+            FAST.timing.wire_window().ok_or("no window"),
         );
         info!(
-            "RATE_MODEL read_slack_us={} write_slack_us={}; hypothetical, not measured",
+            "RATE_MODEL read_slack_us={} write_capture_limit_us={}; hypothetical, not measured",
             read, write
         );
     }
