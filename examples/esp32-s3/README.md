@@ -345,9 +345,9 @@ claiming higher-rate support.
 
 Build the same probe and integration with `--features uart-115200`.
 If both rate features are enabled, 115200 takes precedence. Default
-and 57600 profiles retain their original cutoff. Only the 115200
-integration opts into an additional 64 us RX FIFO visibility lower
-bound; this is a hardware hypothesis, not a physical guarantee. No
-fixed guard or snapshot limit is reduced. See the phase B protocol in
-[qualification/TMC-19](../../qualification/TMC-19.md). The firmware
-keeps both motors inhibited. No motor use based on a benchmark PASS.
+and 57600 profiles retain their original cutoff. Only the 115200 integration opts into
+the B-R1 experimental full transcript policy: exact 4+8 read or 8-byte
+write, CRC, unchanged idle and delivery guard, no silent tail discard.
+It supersedes the failed B FIFO visibility hypothesis; physical bounds
+remain unqualified. See [qualification/TMC-19](../../qualification/TMC-19.md).
+The firmware keeps both motors inhibited. No motor use based on a benchmark PASS.

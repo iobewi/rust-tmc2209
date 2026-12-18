@@ -48,10 +48,8 @@ pub const FAST: Profile = Profile {
     gpio_guard: 10,
 };
 
-// TMC-19B hypothesis: no RX FIFO byte is readable in the first eight
-// receiver bit periods (64 us minimum) after the reply start. This is
-// NOT established by the HAL API, and is not a measured physical bound.
-// All fixed guards and the R1 snapshot limit remain unchanged.
+// TMC-19B-R1 uses full transcript collection, not FIFO visibility.
+// Fixed timing guards stay unchanged.
 pub const TURBO: Profile = Profile {
     baud: 115_200,
     timing: Timing {
@@ -62,7 +60,7 @@ pub const TURBO: Profile = Profile {
     },
     master_bit_min: 8,
     slave_bit_min: 7,
-    rx_visibility_min: 64,
+    rx_visibility_min: 0,
     tx_guard: 5,
     snapshot: 20,
     gpio_guard: 10,
@@ -74,7 +72,6 @@ pub const TURBO: Profile = Profile {
 // late or overlong snapshots. Never use this model as a wire measurement.
 pub const FAST_MASTER_BIT_MAX_NS: u64 = 17_500;
 pub const FAST_OVERHEAD_US: u64 = 12;
-pub const TURBO_MASTER_BIT_MAX_NS: u64 = 8_750;
 
 /// Positive modelled slack before earliest readable reply.
 /// Checked arithmetic and strict cutoff; zero is unavailable.

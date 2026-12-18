@@ -16,7 +16,6 @@ use echo_capture::{snapshot_valid, Capture, Plan};
 use request::{visibility_valid, Request};
 use uart_profile::{
     read_echo_headroom_us, BASELINE, FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US, TURBO,
-    TURBO_MASTER_BIT_MAX_NS,
 };
 
 #[test]
@@ -151,7 +150,7 @@ fn tmc19b_visibility_is_explicit_bounded_and_read_only() {
     );
     assert_eq!(Request::Read.cutoff(0, TURBO.timing, 8, 7, u64::MAX), None);
     assert_eq!(
-        read_echo_headroom_us(TURBO, TURBO_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US),
+        read_echo_headroom_us(uart_profile::Profile { rx_visibility_min: 64, ..TURBO }, 8_750, FAST_OVERHEAD_US),
         Some(13)
     );
 }
@@ -169,4 +168,11 @@ fn tmc19b_snapshot_still_requires_delivery_and_exclusive_cutoff() {
     assert!(snapshot_valid(407, 427, cutoff, 20));
     assert!(!snapshot_valid(407, 428, cutoff, 20));
     assert!(!snapshot_valid(420, 440, cutoff, 20));
+}
+
+#[test]
+fn tmc19b_r1_transcript_profile_does_not_assume_fifo_visibility() {
+    assert_eq!(TURBO.rx_visibility_min, 0);
+    assert_eq!(TURBO.timing.recovery_window(), Some(5340));
+    assert_eq!(read_echo_headroom_us(TURBO, 8_750, FAST_OVERHEAD_US), None);
 }

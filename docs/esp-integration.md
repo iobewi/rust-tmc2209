@@ -156,3 +156,29 @@ The new term affects only read requests; it does not depend on observed
 echo values or lengths. The 8-bit reset turnaround, exact echo,
 conservative TxDone + delivery, snapshot duration, full bus guard,
 CRC/IFCNT, no-retry and reset semantics are unchanged.
+
+
+## TMC-19B-R1 — full transaction transcript
+
+Phase B failed a narrow echo capture window at 115200 despite successful
+ordinary traffic. The new opt-in `EspUart::new_with_transcript` pairs
+with `Echo::Transcript` and the same Timing in Bus::new.
+It does not rely on the B lower bound on FIFO visibility. The default
+constructor, lower rates and independent echo classification are unchanged.
+
+The experimental policy retains the full ordered RX stream of a fresh
+request, uses hardware TxDone with the unchanged conservative guard,
+and polls the independent GPIO edge latch for the original continuous
+idle interval. Every byte is retained through the final delivery boundary
+rather than draining a tail silently. Completion requires a final empty
+FIFO snapshot after that boundary. The core requires exact total length
+and request prefix; replies still require correct structure and CRC.
+IFCNT/readback confirmation and uncertain-write recovery are unchanged.
+
+This is NOT independent echo/reply separation. It assumes an intact
+request on the wire, one master, no unsolicited traffic and ordered
+lossless RX or explicit error reporting. Compensating corruption can
+form a valid transcript and is not ruled out. Physical timing, RX error
+handling and continuous idle evidence remain independent qualification
+obligations; production qualification is BLOCKED. The GPIO17 monitor
+is still required. No change to wiring or motion firmware.

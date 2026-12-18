@@ -361,3 +361,87 @@ verified write ~28.8 ms, pair ~57.6 ms, not an acceptance criterion.
    production guarantees remain BLOCKED without external evidence.
    If B is functionally successful, review instrumentation/architecture
    before C; expansion of this hypothesis is not automatic.
+
+
+## Phase B-R1 — full transaction transcript (experimental)
+
+B on 028c642: 108 host tests, Xtensa and independent oracle PASS.
+115200 read-only probe passed five starts; 57600 regression passed.
+115200 initialization and all 200 individual samples passed, but the
+first pair failed in the second write's verification read:
+EchoWindowMissed, tx_len=4, end=380 us, now=423 us, cutoff=440 us
+(relative to the read submission). Only 17 us remained for the
+20 us snapshot. No completed pairs, resets or cold boot at 115200.
+Median read 17.219 ms, verified write 29.041 ms; no qualified gain.
+This is a failure of the strict capture schedule, not evidence that
+the hardware UART cannot communicate at this baud.
+
+R1 adds an explicit experimental Echo::Transcript policy and an
+opt-in EspUart constructor. Scope: UART1 integration with uart-115200
+only. Default 19200 and 57600 keep Echo::Present and all existing
+strict classification, bounds, and firmware profiles. The B visibility
+constructor remains available but no example uses its nonzero bound.
+No wiring, dependencies, locks or motion commands change.
+
+After fresh RX arm and validated TX, poll hardware TxDone and the
+existing guard. Collect the ordered raw epoch without a narrow
+echo snapshot or the 64 us FIFO visibility assumption. The independent
+GPIO17 latch is armed before the existing wire idle interval; require
+continuous idle over [end+wire_window, end+recovery_window-L]. Retain
+ALL RX bytes through end+recovery_window, with a final empty snapshot
+after that boundary. Only then verify exactly 12 bytes for a read
+(4 exact request echo + 8 reply) or 8 exact bytes for a write. A
+13th byte fails immediately, and shorter or longer-than-expected
+transcripts fail. Decode read sync/master/register/CRC; existing
+GSTAT, IFCNT, readback, shadow invalidation, recovery and no-replay
+rules remain in effect. No early publication or silent tail discard.
+
+The alternative contract assumes intact outbound requests, exclusive
+master, no unsolicited traffic, and ordered lossless RX or reported
+failure. Exact length and prefix are NOT independent temporal echo
+classification: compensating loss/insertion or arbitrary corruption
+into a valid transcript is outside its guarantee. This policy is
+not equivalent to Echo::Present and is not production-qualified.
+All physical bounds and HAL fault-path limitations remain BLOCKED.
+No new physical claim is made from functional qualification.
+The 115200 timing window is still 4540 us wire / 5340 us recovery,
+including 40 us final delivery. No reduced guard or timeout.
+See the [ESP integration notes](../docs/esp-integration.md).
+
+### B-R1 independent qualification mandate
+
+1. Differential against 028c642 (this addendum supersedes phase B
+   instructions where conflicting). Audit core transport/bus and adapter
+   changes: default unsupported, explicit mode selection, fresh epoch,
+   hardware TxDone, complete raw capture, no count truncation, independent
+   idle proof before the same guard, final empty snapshot after absolute
+   delivery, exact lengths/prefix, CRC, IFCNT, error invalidation and
+   no-replay. Oracle cases: valid read/write, every truncated prefix,
+   extra bytes at start/middle/end including delayed tail, bad echo,
+   invalid response sync/master/register/CRC, RX/idle error, early
+   completion, overflow/count violation, stale epoch, timeout and
+   exhausted polls, uncertain accepted write and recovery. No claims for
+   compensating corruption or unsupported hardware guarantees.
+   Locked fmt/clippy, debug/release, RISC-V check/build and strict docs;
+   build all five default Xtensa binaries and probe/integration for each
+   benchmark rate. Do not modify the source or constants.
+2. Probe results from B carry forward (unchanged executable behavior).
+   With Lionel's authorization, independent motor power isolation and
+   ENN inhibition including reboot, run 19200 and 57600 regression once
+   each, then one 115200 integration benchmark via IDLab. Expect
+   RATE_MODEL mode=transcript read_bytes=12 write_bytes=8 recovery_us=5340
+   only at 115200; all original fixed guards, both identities, 200
+   RATE_SAMPLE, 20 RATE_PAIR, +120/+120 IFCNT, RATE_FINAL and finish.
+   Verify peer isolation and compare min/median/max with A-R1 and B.
+   No movement, no other writes than the existing initialization and
+   typed VACTUAL=0 benchmark, no automatic retry/fallback/retuning.
+   Stop first failure with precise logs and no replay.
+3. After complete success only, four authorized MCU resets. Separately
+   authorize a true VM/VIO cold cycle with independent inhibition.
+   READ UART HISTORY BEFORE RESET: the MCU may restart automatically.
+   Require a complete first cold boot; document actual reset evidence.
+   If interrupted, cold run is INDETERMINATE. No physical timing or
+   FIFO-losslessness claim without independent evidence.
+4. Leave drivers inhibited and release IDLab control. No motion, code
+   modifications or merge by qualifier. Report functional verdict
+   separately from BLOCKED physical/production qualification.

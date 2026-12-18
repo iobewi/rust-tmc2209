@@ -31,7 +31,6 @@ mod uart_profile;
 
 use uart_profile::{
     read_echo_headroom_us, BASELINE, FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US, TURBO,
-    TURBO_MASTER_BIT_MAX_NS,
 };
 
 const PROFILE: uart_profile::Profile = if cfg!(feature = "uart-115200") {
@@ -130,16 +129,11 @@ fn main() -> ! {
         PROFILE.timing.delivery, PROFILE.master_bit_min, PROFILE.slave_bit_min,
         PROFILE.tx_guard, PROFILE.snapshot, PROFILE.gpio_guard);
     if cfg!(feature = "uart-115200") {
-        let read = must(
-            "read echo model",
-            read_echo_headroom_us(PROFILE, TURBO_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US)
-                .ok_or("no window"),
+        let recovery = must(
+            "transcript recovery window",
+            PROFILE.timing.recovery_window().ok_or("no window"),
         );
-        let write = must(
-            "write capture limit",
-            PROFILE.timing.wire_window().ok_or("no window"),
-        );
-        info!("RATE_MODEL read_slack_us={} write_capture_limit_us={} rx_visibility_min_us={}; hypothetical, not measured", read, write, PROFILE.rx_visibility_min);
+        info!("RATE_MODEL mode=transcript read_bytes=12 write_bytes=8 recovery_us={}; hypothetical, not measured", recovery);
     } else if cfg!(feature = "uart-57600") {
         let read = must(
             "read echo model",
@@ -159,7 +153,7 @@ fn main() -> ! {
     let adapter = must(
         "adapter",
         if cfg!(feature = "uart-115200") {
-            EspUart::new_with_rx_visibility_min(uart, monitor, BOUNDS, PROFILE.rx_visibility_min)
+            EspUart::new_with_transcript(uart, monitor, BOUNDS)
         } else {
             EspUart::new(uart, monitor, BOUNDS)
         },
@@ -171,7 +165,16 @@ fn main() -> ! {
     ];
     let mut bus = must(
         "bus",
-        Bus::new(Transport::new(adapter), &addresses, timing, Echo::Present),
+        Bus::new(
+            Transport::new(adapter),
+            &addresses,
+            timing,
+            if cfg!(feature = "uart-115200") {
+                Echo::Transcript
+            } else {
+                Echo::Present
+            },
+        ),
     );
 
     must("initialize", bus.initialize(budget()));

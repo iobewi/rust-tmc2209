@@ -29,6 +29,15 @@ The bus exclusively owns the transport; no second master or out-of-band writer i
 
 The adapter must bound writes, physical TX completion (last stop bit, not FIFO empty), cancellation, RX delivery and buffer draining, and report framing/overrun/I/O errors. Explicit echo-present and echo-absent policies are supported; consume only actual bytes, verify expected echo and never treat a zero-length read as end-of-frame or success. Echo-present adapters must independently classify echo bytes and prove the end of the echo stream, preserving response bytes even when an echo is truncated. An unavailable or ambiguous boundary fails the transaction; byte equality or FIFO delivery time alone is insufficient. Arm a fresh RX capture epoch before each request. Zero progress must yield or expire within the deadline. Validate response sync, master address, read register and CRC. A valid reply cannot identify the transmitting slave: attribution depends on exclusive serialized requests and recovery, not CRC alone.
 
+An explicit experimental `Echo::Transcript` alternative validates the
+complete ordered RX epoch after the same idle/delivery guard: exact
+request prefix and total length, then reply structure and CRC.
+It requires an intact request, exclusive master, no unsolicited traffic
+and lossless ordered RX or reported failure. It does not establish an
+independent echo boundary or exclude compensating corruption. Unsupported
+adapters fail closed; the default strict echo policy is unchanged.
+See TMC-19B-R1. No motor or production deployment is qualified by this mode.
+
 ### Timing and recovery
 
 For a complete read request ending at wire time t0, reserve the bus through the response window and output release: at most 120 B for SENDDELAY (field 15), 80 B for eight 8N1 bytes, G for the sum of all seven possible extra idle gaps between response bytes, and 4 B for output release. Thus t0 + 204 B + G + M bounds the wire window under the specified timing model. G is a nonnegative duration, not a count of bits; G=0 is permitted only with independently established contiguous response timing. If individual idle gaps are bounded by g, use G >= 7g. Do not infer the slave's response gap bound from the master's request interbyte timeout. Establish G for the supported device/clock/baud operating envelope before use; measurement supports validation but does not by itself prove a universal maximum. If no defensible bound is available, the adapter must provide independent electrical isolation/reset establishing quiescence, or the bus is unsupported for shared operation. Add L for delivery and complete drainage of every upstream buffer. The caller passes the absolute wire boundary plus L to the drainage primitive; the adapter does not add L a second time (wire boundary 100, L=20, drain through 120). A known configured delay may narrow the normal receive deadline but never the recovery bound when state is uncertain. No new request may start before output release and required delivery/drain even after a valid early reply.

@@ -1,0 +1,26 @@
+name: TMC19 R1 temporary host checks
+on:
+  push:
+    branches: [feat/tmc19-uart-performance]
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: riscv32imafc-unknown-none-elf
+      - name: Format patch
+        run: |
+          cargo fmt --all
+          cargo +stable fmt --all --manifest-path examples/esp32-s3/Cargo.toml
+          echo PATCH_BEGIN
+          git diff -- src tests examples/esp32-s3/src
+          echo PATCH_END
+      - run: cargo test --locked
+      - run: cargo test --locked --release
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo check --locked --target riscv32imafc-unknown-none-elf
+      - run: cargo build --locked --target riscv32imafc-unknown-none-elf
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --locked --no-deps
