@@ -308,7 +308,10 @@ pub fn parse_command(line: &[u8], challenge: u32) -> Option<Command> {
                         node,
                         microsteps,
                         milli_rpm: rpm * 1000,
-                        point: OperatingPoint { regulation, current },
+                        point: OperatingPoint {
+                            regulation,
+                            current,
+                        },
                     }
                 }
             }

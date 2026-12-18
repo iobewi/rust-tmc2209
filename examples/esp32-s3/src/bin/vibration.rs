@@ -567,7 +567,8 @@ impl Bench<'_> {
                 must("profile", vibration_plan::prepare_point(microsteps, point)),
                 must(
                     "sample count",
-                    vibration_plan::compare_sample_count(milli_rpm).ok_or(MotionError::SampleTiming),
+                    vibration_plan::compare_sample_count(milli_rpm)
+                        .ok_or(MotionError::SampleTiming),
                 ),
             ),
             None => (
@@ -654,7 +655,10 @@ impl Bench<'_> {
     }
 
     fn compare(&mut self, node: usize, order: CompareOrder) -> bool {
-        info!("COMPARE_BEGIN node={} order={:?} trials={}", node, order, COMPARE_COUNT);
+        info!(
+            "COMPARE_BEGIN node={} order={:?} trials={}",
+            node, order, COMPARE_COUNT
+        );
         if !self.baseline(0) {
             return false;
         }

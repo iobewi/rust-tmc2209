@@ -211,24 +211,42 @@ fn tmc16_profiles_quantize_current_and_select_chopper_only() {
     ];
     for (current, irun, ihold, run_upper, hold_upper) in currents {
         for (regulation, gconf) in [(Regulation::Stealth, 0xe0), (Regulation::Spread, 0xe4)] {
-            let profile = prepare_point(16, OperatingPoint { regulation, current }).unwrap();
+            let profile = prepare_point(
+                16,
+                OperatingPoint {
+                    regulation,
+                    current,
+                },
+            )
+            .unwrap();
             assert_eq!(profile.gconf().raw(), gconf);
             assert_eq!(profile.chopconf().raw(), 0x14030053);
             assert_eq!(profile.pwmconf().raw(), 0xc10d0024);
             assert_eq!(profile.run().code, irun);
             assert_eq!(profile.hold().code, ihold);
             assert_eq!(profile.run().estimate.rms_upper_microamps.ceil(), run_upper);
-            assert_eq!(profile.hold().estimate.rms_upper_microamps.ceil(), hold_upper);
+            assert_eq!(
+                profile.hold().estimate.rms_upper_microamps.ceil(),
+                hold_upper
+            );
         }
     }
     for resolution in RESOLUTIONS {
-        assert_eq!(prepare(resolution), prepare_point(resolution, DEFAULT_POINT));
+        assert_eq!(
+            prepare(resolution),
+            prepare_point(resolution, DEFAULT_POINT)
+        );
     }
 }
 
 #[test]
 fn tmc16_longer_capture_has_bounded_sample_count_and_same_rms() {
-    for (rpm, count) in [(5_000, 5992), (10_000, 2997), (20_000, 1499), (30_000, 1024)] {
+    for (rpm, count) in [
+        (5_000, 5992),
+        (10_000, 2997),
+        (20_000, 1499),
+        (30_000, 1024),
+    ] {
         assert_eq!(compare_sample_count(rpm), Some(count));
         assert_eq!(compare_sample_count(-rpm), Some(count));
         assert!((SAMPLE_COUNT..=MAX_SAMPLE_COUNT).contains(&count));
