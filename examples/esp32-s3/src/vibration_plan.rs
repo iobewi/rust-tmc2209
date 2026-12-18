@@ -144,7 +144,12 @@ pub fn acoustic_sample_count(milli_rpm: i64, profile: AcousticProfile) -> Option
 }
 
 pub fn prepare_acoustic(profile: AcousticProfile) -> Result<PreparedConfig, ConfigError> {
-    prepare_with_chopconf(16, ACOUSTIC_POINT, profile.chopconf(), MotionMode::InternalVelocity)
+    prepare_with_chopconf(
+        16,
+        ACOUSTIC_POINT,
+        profile.chopconf(),
+        MotionMode::InternalVelocity,
+    )
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -201,7 +206,12 @@ pub fn prepare_point(
     microsteps: u16,
     point: OperatingPoint,
 ) -> Result<PreparedConfig, ConfigError> {
-    prepare_with_chopconf(microsteps, point, AcousticProfile::Reference.chopconf(), MotionMode::InternalVelocity)
+    prepare_with_chopconf(
+        microsteps,
+        point,
+        AcousticProfile::Reference.chopconf(),
+        MotionMode::InternalVelocity,
+    )
 }
 
 fn prepare_with_chopconf(
@@ -317,7 +327,10 @@ impl Window {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
     Baseline,
-    Session { node: usize, mode: SessionMode },
+    Session {
+        node: usize,
+        mode: SessionMode,
+    },
     Sweep,
     Compare {
         node: usize,

@@ -32,8 +32,8 @@ use lsm6ds33::{
     AccelerometerOutput, AccelerometerScale, GyroscopeFullScale, GyroscopeOutput, Lsm6ds33,
 };
 use vibration_plan::{
-    AcousticProfile, Command, CommandGate, CompareOrder, GatePoll, OperatingPoint, SessionMode, Window,
-    ACOUSTIC_POINT, COMPARE_COUNT, SAMPLE_COUNT, SESSION_HIGH_US, SESSION_PULSES,
+    AcousticProfile, Command, CommandGate, CompareOrder, GatePoll, OperatingPoint, SessionMode,
+    Window, ACOUSTIC_POINT, COMPARE_COUNT, SAMPLE_COUNT, SESSION_HIGH_US, SESSION_PULSES,
     SESSION_SWITCH_SAMPLE,
 };
 
@@ -423,10 +423,7 @@ fn capture_with_hook(
     })
 }
 
-fn session_leg(
-    motor: &mut MotorPins<'_>,
-    console: &mut Console<'_>,
-) -> Result<(), MotionError> {
+fn session_leg(motor: &mut MotorPins<'_>, console: &mut Console<'_>) -> Result<(), MotionError> {
     for index in 0..SESSION_PULSES {
         check_abort(console)?;
         motor.step.set_high();
@@ -736,16 +733,12 @@ impl Bench<'_> {
             if mode == SessionMode::Release {
                 motor.enn.set_high();
             }
-            let capture = capture_with_hook(
-                &mut self.i2c,
-                &mut self.console,
-                SAMPLE_COUNT,
-                |index| {
+            let capture =
+                capture_with_hook(&mut self.i2c, &mut self.console, SAMPLE_COUNT, |index| {
                     if index == SESSION_SWITCH_SAMPLE && mode == SessionMode::Release {
                         motor.enn.set_low();
                     }
-                },
-            )?;
+                })?;
             wait_interruptible(&mut self.console, 200)?;
             session_leg(motor, &mut self.console)?;
             wait_interruptible(&mut self.console, 500)?;
@@ -758,7 +751,9 @@ impl Bench<'_> {
         if completed {
             info!(
                 "SESSION_DONE node={} mode={:?} legs=2 pulses={} drivers inhibited",
-                node, mode, 2 * SESSION_PULSES
+                node,
+                mode,
+                2 * SESSION_PULSES
             );
         }
         completed

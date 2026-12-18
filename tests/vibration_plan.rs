@@ -509,7 +509,10 @@ fn tmc18_session_commands_are_strict_and_one_shot() {
     use vibration_plan::SessionMode;
 
     let nonce = 0x12ab34cd;
-    for (node, mode, token) in [(0, SessionMode::Hold, "hold"), (1, SessionMode::Release, "release")] {
+    for (node, mode, token) in [
+        (0, SessionMode::Hold, "hold"),
+        (1, SessionMode::Release, "release"),
+    ] {
         assert_eq!(
             parse_command(format!("SESSION 12ab34cd {node} {token}").as_bytes(), nonce),
             Some(Command::Session { node, mode })
@@ -527,20 +530,31 @@ fn tmc18_session_commands_are_strict_and_one_shot() {
     }
     let mut gate = CommandGate::new(nonce);
     let mut bytes = b"SESSION 12ab34cd 0 hold\nX".iter().copied();
-    assert_eq!(gate.poll(|| Ok::<_, ()>(bytes.next())), Ok(GatePoll::TrailingInput));
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::TrailingInput)
+    );
     let mut gate = CommandGate::new(nonce);
     let mut bytes = b"SESSION 12ab34cd 0 hold\n".iter().copied();
     assert_eq!(
         gate.poll(|| Ok::<_, ()>(bytes.next())),
-        Ok(GatePoll::Ready(Command::Session { node: 0, mode: SessionMode::Hold }))
+        Ok(GatePoll::Ready(Command::Session {
+            node: 0,
+            mode: SessionMode::Hold
+        }))
     );
     let mut replay = b"SESSION 12ab34cd 0 hold\n".iter().copied();
-    assert_eq!(gate.poll(|| Ok::<_, ()>(replay.next())), Ok(GatePoll::Pending));
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(replay.next())),
+        Ok(GatePoll::Pending)
+    );
 }
 
 #[test]
 fn tmc18_session_profile_and_ramp_are_fixed() {
-    use vibration_plan::{prepare_session, session_period_us, SESSION_PULSES};
+    use vibration_plan::{
+        prepare_session, session_period_us, SESSION_HIGH_US, SESSION_PULSES, SESSION_SWITCH_SAMPLE,
+    };
 
     let profile = prepare_session().unwrap();
     assert_eq!(profile.gconf().raw(), 0x1c0);
@@ -549,12 +563,14 @@ fn tmc18_session_profile_and_ramp_are_fixed() {
     assert_eq!(profile.run().code, 8);
     assert_eq!(profile.hold().code, 3);
     assert_eq!(SESSION_PULSES, 803);
+    assert_eq!(SESSION_SWITCH_SAMPLE, SAMPLE_COUNT / 2);
     assert_eq!(session_period_us(0), 3750);
     assert_eq!(session_period_us(128), 1875);
     assert_eq!(session_period_us(SESSION_PULSES), 3750);
     for index in 0..SESSION_PULSES {
         let period = session_period_us(index);
         assert!((1875..=3750).contains(&period));
+        assert!(period > SESSION_HIGH_US);
         assert_eq!(period, session_period_us(SESSION_PULSES - 1 - index));
         if index < 128 {
             assert!(period >= session_period_us(index + 1));
