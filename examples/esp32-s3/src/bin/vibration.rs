@@ -2,7 +2,7 @@
 #![no_main]
 #![forbid(unsafe_code)]
 
-// TMC-15/16/17 experimental chassis vibration bench; no production safety claim.
+// TMC-15/16/17/18 experimental chassis vibration bench; no production safety claim.
 use core::{
     fmt::{Debug, Write as _},
     panic::PanicInfo,
@@ -32,8 +32,9 @@ use lsm6ds33::{
     AccelerometerOutput, AccelerometerScale, GyroscopeFullScale, GyroscopeOutput, Lsm6ds33,
 };
 use vibration_plan::{
-    AcousticProfile, Command, CommandGate, CompareOrder, GatePoll, OperatingPoint, Window,
-    ACOUSTIC_POINT, COMPARE_COUNT, SAMPLE_COUNT,
+    AcousticProfile, Command, CommandGate, CompareOrder, GatePoll, OperatingPoint, SessionMode, Window,
+    ACOUSTIC_POINT, COMPARE_COUNT, SAMPLE_COUNT, SESSION_HIGH_US, SESSION_PULSES,
+    SESSION_SWITCH_SAMPLE,
 };
 
 esp_bootloader_esp_idf::esp_app_desc!();
@@ -145,10 +146,18 @@ struct DrivePins<'d> {
     right: MotorPins<'d>,
 }
 
-impl DrivePins<'_> {
+impl<'d> DrivePins<'d> {
     fn inhibit(&mut self) {
         self.left.inhibit();
         self.right.inhibit();
+    }
+
+    fn motor(&mut self, node: usize) -> &mut MotorPins<'d> {
+        if node == 0 {
+            &mut self.left
+        } else {
+            &mut self.right
+        }
     }
 
     fn enable(&mut self, node: usize) {
@@ -371,6 +380,15 @@ fn capture(
     console: &mut Console<'_>,
     count: u32,
 ) -> Result<Capture, MotionError> {
+    capture_with_hook(i2c, console, count, |_| {})
+}
+
+fn capture_with_hook(
+    i2c: &mut I2c<'_, Blocking>,
+    console: &mut Console<'_>,
+    count: u32,
+    mut before_sample: impl FnMut(u32),
+) -> Result<Capture, MotionError> {
     // Drop any pending pre-window pair, then consume data-ready pairs only.
     let _ = sample(i2c, console)?;
     let mut window = Window::with_limit(count).ok_or(MotionError::SampleTiming)?;
@@ -379,6 +397,8 @@ fn capture(
     let mut min_gap = u64::MAX;
     let mut max_gap = 0;
     for index in 0..count {
+        check_abort(console)?;
+        before_sample(index);
         let (values, time) = sample(i2c, console)?;
         if index == 0 {
             first = time;
@@ -401,6 +421,22 @@ fn capture(
         min_gap_us: min_gap,
         max_gap_us: max_gap,
     })
+}
+
+fn session_leg(
+    motor: &mut MotorPins<'_>,
+    console: &mut Console<'_>,
+) -> Result<(), MotionError> {
+    for index in 0..SESSION_PULSES {
+        check_abort(console)?;
+        motor.step.set_high();
+        let high = wait_us(SESSION_HIGH_US);
+        motor.step.set_low();
+        high?;
+        check_abort(console)?;
+        wait_us(vibration_plan::session_period_us(index) - SESSION_HIGH_US)?;
+    }
+    check_abort(console)
 }
 
 fn report(stage: usize, capture: Capture) {
@@ -670,6 +706,64 @@ impl Bench<'_> {
         completed
     }
 
+    fn session(&mut self, node: usize, mode: SessionMode) -> bool {
+        self.pins.inhibit();
+        if let Err(error) = check_abort(&mut self.console) {
+            return finish_capture(1, Err(error));
+        }
+        check_nodes(&mut self.bus, self.addresses, 0);
+        let address = self.addresses[node];
+        configure(
+            &mut self.bus,
+            address,
+            must("session profile", vibration_plan::prepare_session()),
+        );
+        check_nodes(&mut self.bus, self.addresses, 1);
+        info!(
+            "SESSION_BEGIN node={} mode={:?} pulses_per_leg={} switch_sample={}",
+            node, mode, SESSION_PULSES, SESSION_SWITCH_SAMPLE
+        );
+        // Both cases have exactly the same pulse and sampling plan. No
+        // configuration, logging or UART motor traffic while enabled.
+        let result = (|| {
+            check_abort(&mut self.console)?;
+            self.pins.enable(node);
+            wait_interruptible(&mut self.console, 500)?;
+            session_leg(self.pins.motor(node), &mut self.console)?;
+            // Let the interpolator settle before the pause intervention.
+            wait_interruptible(&mut self.console, 500)?;
+            let motor = self.pins.motor(node);
+            if mode == SessionMode::Release {
+                motor.enn.set_high();
+            }
+            let capture = capture_with_hook(
+                &mut self.i2c,
+                &mut self.console,
+                SAMPLE_COUNT,
+                |index| {
+                    if index == SESSION_SWITCH_SAMPLE && mode == SessionMode::Release {
+                        motor.enn.set_low();
+                    }
+                },
+            )?;
+            wait_interruptible(&mut self.console, 200)?;
+            session_leg(motor, &mut self.console)?;
+            wait_interruptible(&mut self.console, 500)?;
+            Ok(capture)
+        })();
+        // On every exit, also when a pulse wait or IMU read fails.
+        self.pins.inhibit();
+        let completed = finish_capture(2, result);
+        check_nodes(&mut self.bus, self.addresses, 3);
+        if completed {
+            info!(
+                "SESSION_DONE node={} mode={:?} legs=2 pulses={} drivers inhibited",
+                node, mode, 2 * SESSION_PULSES
+            );
+        }
+        completed
+    }
+
     fn sweep(&mut self) -> bool {
         if !self.baseline(0) {
             return false;
@@ -753,7 +847,7 @@ fn main() -> ! {
     )
     .with_tx(p.GPIO9)
     .with_rx(p.GPIO8);
-    info!("TMC-17 EXPERIMENTAL: VACTUAL, explicit serial RUN/SWEEP/COMPARE/LISTEN");
+    info!("TMC-18 EXPERIMENTAL: VACTUAL and STEP/DIR, explicit serial commands");
     let monitor = Input::new(p.GPIO17, InputConfig::default().with_pull(Pull::None));
     let adapter = must("adapter", EspUart::new(uart, monitor, BOUNDS));
     let timing = adapter.timing();
@@ -801,6 +895,7 @@ fn main() -> ! {
             GatePoll::Ready(command) => {
                 let completed = match command {
                     Command::Baseline => bench.baseline(0),
+                    Command::Session { node, mode } => bench.session(node, mode),
                     Command::Sweep => bench.sweep(),
                     Command::Compare { node, order } => bench.compare(node, order),
                     Command::Listen {

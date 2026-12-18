@@ -240,3 +240,17 @@ The vibration bench deliberately drops ENN before and after velocity
 writes and reconfigures at each trial; it is not a continuous-position
 motion controller. A position-retaining stop/restart is not qualified.
 See the TMC-17 final phase C observations and open position-continuity finding.
+
+### TMC-18A — stop/restart and rotor retention
+
+Same vibration binary, explicit one-shot command
+`SESSION <nonce> <0|1> <hold|release>`. Both cases use the same
+300 mA requested StealthChop2 STEP/DIR profile, 1/16 interpolated, two
+803-pulse forward legs and identical symmetric period ramps (5–10 rpm
+nominal). Only the intermediate ENN state differs. The IMU window spans
+the re-enable at sample index 512 in release mode; in hold mode ENN
+remains low throughout the pause. The initial enable and final disable
+are common to both. No continuous enable between commands. This is
+not an absolute-position measurement or a guarantee of no lost steps.
+See [TMC-18](../../qualification/TMC-18.md) for individual supervised
+commands, STOP, and the independent assessment.

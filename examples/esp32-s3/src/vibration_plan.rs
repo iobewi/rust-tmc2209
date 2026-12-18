@@ -1,4 +1,4 @@
-//! Host-testable TMC-15/16/17 comparison plans and integer vibration statistics.
+//! Host-testable TMC-15/16/17/18 comparison plans and integer vibration statistics.
 use rust_tmc2209::{
     config::{ChopperMode, ConfigError, MotionMode, MotorConfig, PreparedConfig},
     helpers::{
@@ -14,6 +14,40 @@ pub const SAMPLE_COUNT: u32 = 1024;
 pub const RPM_MILLI: i64 = 30_000;
 pub const MAX_SAMPLE_COUNT: u32 = 6_000;
 pub const COMPARE_COUNT: usize = 24;
+
+// Non-integral electrical cycle: the rotor stops at an arbitrary microstep.
+pub const SESSION_PULSES: u32 = 803;
+pub const SESSION_HIGH_US: u32 = 5;
+pub const SESSION_SWITCH_SAMPLE: u32 = SAMPLE_COUNT / 2;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SessionMode {
+    Hold,
+    Release,
+}
+
+pub fn session_period_us(index: u32) -> u32 {
+    if index >= SESSION_PULSES {
+        return 3_750;
+    }
+    let distance = index.min(SESSION_PULSES - 1 - index).min(128);
+    3_750 - 1_875 * distance / 128
+}
+
+pub fn prepare_session() -> Result<PreparedConfig, ConfigError> {
+    prepare_with_chopconf(
+        16,
+        OperatingPoint {
+            regulation: Regulation::Stealth,
+            current: RunCurrent::Ma300,
+        },
+        AcousticProfile::Reference.chopconf(),
+        MotionMode::StepDir {
+            double_edge: false,
+            filter: true,
+        },
+    )
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Trial {
@@ -110,7 +144,7 @@ pub fn acoustic_sample_count(milli_rpm: i64, profile: AcousticProfile) -> Option
 }
 
 pub fn prepare_acoustic(profile: AcousticProfile) -> Result<PreparedConfig, ConfigError> {
-    prepare_with_chopconf(16, ACOUSTIC_POINT, profile.chopconf())
+    prepare_with_chopconf(16, ACOUSTIC_POINT, profile.chopconf(), MotionMode::InternalVelocity)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -167,13 +201,14 @@ pub fn prepare_point(
     microsteps: u16,
     point: OperatingPoint,
 ) -> Result<PreparedConfig, ConfigError> {
-    prepare_with_chopconf(microsteps, point, AcousticProfile::Reference.chopconf())
+    prepare_with_chopconf(microsteps, point, AcousticProfile::Reference.chopconf(), MotionMode::InternalVelocity)
 }
 
 fn prepare_with_chopconf(
     microsteps: u16,
     point: OperatingPoint,
     chopconf: u32,
+    motion: MotionMode,
 ) -> Result<PreparedConfig, ConfigError> {
     let requested = point.current.milliamps() * 1_000;
     MotorConfig {
@@ -192,7 +227,7 @@ fn prepare_with_chopconf(
             },
             Regulation::Spread => ChopperMode::SpreadCycle,
         },
-        motion: MotionMode::InternalVelocity,
+        motion,
         powerdown_min_microseconds: 50_000,
         hold_delay_min_microseconds: 25_000,
         chopconf: Chopconf::from_write(chopconf)?,
@@ -282,6 +317,7 @@ impl Window {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
     Baseline,
+    Session { node: usize, mode: SessionMode },
     Sweep,
     Compare {
         node: usize,
@@ -319,6 +355,19 @@ pub fn parse_command(line: &[u8], challenge: u32) -> Option<Command> {
     let command = match action {
         "BASE" => Command::Baseline,
         "SWEEP" => Command::Sweep,
+        "SESSION" => {
+            let node = match fields.next()? {
+                "0" => 0,
+                "1" => 1,
+                _ => return None,
+            };
+            let mode = match fields.next()? {
+                "hold" => SessionMode::Hold,
+                "release" => SessionMode::Release,
+                _ => return None,
+            };
+            Command::Session { node, mode }
+        }
         "COMPARE" => {
             let node = fields.next()?.parse::<usize>().ok()?;
             if node > 1 {
