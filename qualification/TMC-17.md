@@ -276,3 +276,62 @@ disappear within 30–60 rpm. Hearing alone cannot distinguish true acoustic
 cessation from masking by other noise. Do not infer a universal
 transition speed or guarantee silence. End investigation after reporting.
 The previous B2-12/B2-13 disposition remains not run.
+
+### C — Final results and disposition
+
+Independent qualifier reported four conforming completed logs on candidate
+`01613fa39e7a760c5a87c0c28a0e9ffe940465be` (image b99a84f6…).
+All four VACTUAL values and subsequent zero, CHOPCONF 0x14030053, GCONF
+0xe4, 13 configuration writes, POINT/TRIAL, 1024 samples, final inhibition
+and diagnostics were reported conforming. RMS was independently recalculated
+on 24/24 VIB lines. One command per trial was reported. Evidence remains
+in the qualifier's workspace; raw captures were not transferred here.
+
+| ID | Nominal rpm | VACTUAL | Whistle (operator) | Accel. RMS (mg) | Gyro RMS (deg/s) |
+| --- | ---: | ---: | --- | ---: | ---: |
+| C0 | 30 | 2237 | Present | 23.7 | 0.300 |
+| C1 | 40 | 2983 | Present | 56.3 | 0.480 |
+| C2 | 50 | 3728 | Present | 103.1 | 0.690 |
+| C3 | 60 | 4474 | Present | 56.0 | 0.415 |
+
+No disappearance of the audible whistle in the tested range; do not
+extrapolate beyond 60 rpm or infer a universal transition speed.
+Phase C is concluded by the operator without further acoustic tests.
+No tuning winner. The previous physical LISTEN STOP/reapply omissions
+(B2-12/B2-13) remain documented, and no new full production PASS is claimed.
+The qualifier additionally reported that a B1.3 valid command with a
+trailing octet was rejected with no movement; the corrected B2-6 numbers
+and duplicate execution are already recorded above.
+
+### Separate finding: startup position transient (open)
+
+The operator explicitly observed a jump at startup in C2, resembling
+rotor realignment. C1/C3 regular rotation and heating were not separately
+confirmed. C2's higher RMS is an association only: the acquisition
+starts after the running settling interval and its summary cannot
+identify a transient at startup, measure rotor angle, establish resonance
+or prove a causal mechanism.
+
+The bench applies configuration on each trial; it briefly enables the
+target at zero velocity, inhibits, writes VACTUAL, then re-enables; after
+a trial it inhibits before the zero-velocity write. This deliberately
+prioritizes bench inhibition, not position continuity. Loss of holding
+torque, possible electrical phase advancement during inhibition, and
+abrupt acceleration are separate hypotheses. No source-level proof of
+the cause or mechanical displacement magnitude currently exists.
+
+This finding is outside acoustic closure but is relevant to CNC/open-loop
+positioning. Before claiming position retention, qualify a separately
+authorized STEP/DIR session with a single initial configuration, stopped
+STEP generation while keeping ENN low and nonzero IHOLD during normal
+idle, and controlled restart without reapplying configuration or
+toggling ENN. Compare to inhibited restart at the same electrical
+position; log MSCNT, MSCURACT, relevant diagnostics and commanded steps,
+and use independent physical position observation/measurement. Test
+normal hold separately from release, reset and fault paths. A driver
+readback or step count is not actual rotor feedback. Do not retain or
+resume an absolute position after unverified motion; re-home or use
+independent position feedback. The existing independent motor cutoff
+and fault inhibition must not be weakened. See TMC2209 datasheet rev
+1.09 section 3.6.1 (position recovery) and section 5.3 (sequencer reads).
+No implementation or new motion authorized by this report.

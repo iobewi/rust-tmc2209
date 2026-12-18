@@ -2,7 +2,7 @@
 
 Independent, hardware-agnostic Rust driver for the Trinamic TMC2209 stepper motor driver.
 
-**Status:** TMC-00–11 independently software-qualified. Experimental ESP32-S3 adapter: TMC-12B nominal dialogue PASS (20/20 starts); physical transport guarantees remain unqualified. TMC-13 inhibited configuration PASS (5/5 starts, 260 application writes); TMC-14 observed motor motion; TMC-15/16 experimental vibration and operating-point comparisons completed (not a production qualification). TMC-17 acoustic limitation documented; final speed-only check pending.
+**Status:** TMC-00–11 independently software-qualified. Experimental ESP32-S3 adapter: TMC-12B nominal dialogue PASS (20/20 starts); physical transport guarantees remain unqualified. TMC-13 inhibited configuration PASS (5/5 starts, 260 application writes); TMC-14 observed motor motion; TMC-15/16 experimental vibration and operating-point comparisons completed (not a production qualification). TMC-17 acoustic investigation concluded; a startup position transient was observed and remains to be investigated.
 
 ## Design goals
 
@@ -22,7 +22,9 @@ See [public API usage](docs/usage.md), [ESP integration](docs/esp-integration.md
 **SpreadCycle may produce an audible high-pitched whine during motor operation.**
 On our 12 V BTT TMC2209 V1.3 / 42SHDC3025-24B bench, the local operator heard
 it in all seven tested SpreadCycle trials (5–30 rpm, 200–400 mA requested),
-and in none of the five StealthChop2 trials. Five single-field changes to
+and in none of the five StealthChop2 trials. A subsequent LEFT reference-only
+check at 300 mA still produced the whistle at 30, 40, 50 and 60 rpm.
+Five single-field changes to
 TOFF, HSTRT or HEND at 10 rpm / 300 mA did not yield an audible improvement.
 No optional tuning profile is recommended. This is an observed acoustic
 limitation of the tested mode and motor/driver combination, not evidence

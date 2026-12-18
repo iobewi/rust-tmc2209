@@ -233,3 +233,10 @@ LISTEN is experimental: normal completed trials were verified, but a
 LISTEN-specific interrupted trial and subsequent legacy RUN were not run
 before the operator ended the campaign. Do not equate this with a full
 qualification of LISTEN or of acoustic performance.
+
+Final speed-only check: the operator heard the whistle at all four points
+(30/40/50/60 rpm). A startup jump was observed at 50 rpm (C2).
+The vibration bench deliberately drops ENN before and after velocity
+writes and reconfigures at each trial; it is not a continuous-position
+motion controller. A position-retaining stop/restart is not qualified.
+See the TMC-17 final phase C observations and open position-continuity finding.
