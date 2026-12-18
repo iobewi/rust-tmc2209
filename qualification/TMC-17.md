@@ -171,10 +171,56 @@ bare-register commands. Physical current, acoustic frequency, thermal and
 under-load validation remain outside this campaign. No claim that a
 whistle-free profile is production-ready.
 
-## Closure
+## Final report and closure
 
-Document the audible comparison in A. If tuning is required, complete B
-and report the resulting subjective improvement or remaining limitation.
-The target is a useful, repeatable acoustic observation and documented
-recommendation, not an objective acoustic or production certification.
-No merge by the independent qualifier. No code change in phase A.
+Phase B2 report received from the independent qualifier, candidate
+`af34b016ba9065a30aa9c26d45a340c82fef4492`. All 12 reported completed
+executions were conforming for the profile readback, 13 configuration
+writes/IFCNT, POINT, TRIAL, VACTUAL 746 then zero, SpreadCycle mode,
+diagnostics and recalculated RMS. No raw captures were transferred to
+this repository. B2 was conducted on LEFT at 10 rpm, 300 mA requested.
+
+| Variant | CHOPCONF | Subjective result relative to neighboring reference |
+| --- | --- | --- |
+| toff2 | 0x14030052 | No audible improvement |
+| toff4 | 0x14030054 | No audible improvement |
+| hstrt3 | 0x14030033 | No audible improvement (two executions) |
+| hstrt7 | 0x14030073 | No audible improvement |
+| hend2 | 0x14030153 | No audible improvement |
+
+Six reference acceleration RMS results were reported within 19.86–20.85 mg;
+no convincing difference in chassis vibration was found for the variants.
+The corrected hstrt3 results were 20.27 and 19.99 mg. The operator's final
+global observation was that the whistle remained present. The individual
+B2-11 rotation and detailed acoustic observation were not separately
+recorded. The exact acoustic source/frequency and current waveform remain
+unmeasured.
+
+Process deviation: the qualifier's script transmitted B2-6 a second time
+without separate local authorization. Both completed logs were reported
+conforming; the qualifier reports removing automatic resend before B2-7.
+This is a test-execution deviation, not an observed driver fault.
+
+| Item | Disposition |
+| --- | --- |
+| Phase A mode association | Reproduced: 7/7 SpreadCycle, 0/5 StealthChop2 |
+| Phase B2 completed executions | 12/12 reported conforming logs |
+| Acoustic improvement | None demonstrated; no winning profile |
+| Candidate retest at 30 rpm and on RIGHT | Not applicable: no winner |
+| B2-12 LISTEN interruption via STOP | Not run; campaign ended by operator |
+| B2-13 subsequent legacy RUN / profile restoration | Not run; campaign ended by operator |
+| Production transport, current waveform, acoustic level, torque and thermal qualification | Not established |
+
+**Decision (operator, 2026-12-18): end TMC-17 without further physical tests.**
+The acoustic investigation is concluded with a negative tuning result;
+this is not a full B2 PASS. The original TMC-16 profile remains unchanged,
+no tuning recommendation is made, and LISTEN remains an experimental bench
+command. Prior TMC-16 STOP observations do not constitute a new physical
+qualification of LISTEN interruption or subsequent restoration.
+
+**Known limitation:** SpreadCycle can produce an audible whistle with the
+tested motors/driver assembly, even when the rotation is smooth. Prefer
+StealthChop2 for quiet low-speed operation when other application constraints
+allow it. Do not generalize the observation to all hardware or all settings.
+The target was a useful subjective observation, not an objective acoustic
+or production certification. No merge by the independent qualifier.

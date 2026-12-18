@@ -2,7 +2,7 @@
 
 Independent, hardware-agnostic Rust driver for the Trinamic TMC2209 stepper motor driver.
 
-**Status:** TMC-00–11 independently software-qualified. Experimental ESP32-S3 adapter: TMC-12B nominal dialogue PASS (20/20 starts); physical transport guarantees remain unqualified. TMC-13 inhibited configuration PASS (5/5 starts, 260 application writes); TMC-14 motor motion qualification pending.
+**Status:** TMC-00–11 independently software-qualified. Experimental ESP32-S3 adapter: TMC-12B nominal dialogue PASS (20/20 starts); physical transport guarantees remain unqualified. TMC-13 inhibited configuration PASS (5/5 starts, 260 application writes); TMC-14 observed motor motion; TMC-15/16 experimental vibration and operating-point comparisons completed (not a production qualification). TMC-17 acoustic investigation concluded; see the limitation below.
 
 ## Design goals
 
@@ -16,6 +16,21 @@ Independent, hardware-agnostic Rust driver for the Trinamic TMC2209 stepper moto
 See [architecture](docs/architecture.md), [references](docs/references.md) and [qualification plan](qualification/README.md).
 
 See [public API usage](docs/usage.md), [ESP integration](docs/esp-integration.md), and [TMC-13 qualification](qualification/TMC-13.md), and [TMC-14 qualification](qualification/TMC-14.md).
+
+## Acoustic behavior on the experimental bench
+
+**SpreadCycle may produce an audible high-pitched whine during motor operation.**
+On our 12 V BTT TMC2209 V1.3 / 42SHDC3025-24B bench, the local operator heard
+it in all seven tested SpreadCycle trials (5–30 rpm, 200–400 mA requested),
+and in none of the five StealthChop2 trials. Five single-field changes to
+TOFF, HSTRT or HEND at 10 rpm / 300 mA did not yield an audible improvement.
+No optional tuning profile is recommended. This is an observed acoustic
+limitation of the tested mode and motor/driver combination, not evidence
+of a software defect, nor a universal guarantee of silence in StealthChop2.
+The exact sound source and frequency were not instrumentally established.
+Use StealthChop2 when quiet low-speed operation is the priority, subject
+to the application's own torque and vibration requirements. See
+[TMC-17 results and limitations](qualification/TMC-17.md#final-report-and-closure).
 
 ## Development
 

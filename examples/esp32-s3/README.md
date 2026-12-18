@@ -221,3 +221,12 @@ Profiles: `ref`, `toff2`, `toff4`, `hstrt3`, `hstrt7`, `hend2`.
 Each command is a finite individual trial, with the original STOP guard.
 See [TMC-17](../../qualification/TMC-17.md) for individual authorization,
 reference comparisons, and limitations; no automatic tuning or arbitrary writes.
+
+**Observed result:** SpreadCycle produced an audible whistle on this bench
+in all seven Phase A trials; none was heard in the five StealthChop2 trials.
+The five tested CHOPCONF variants did not reduce the whistle at 10 rpm /
+300 mA. The original profile remains the reference; no tuning winner.
+LISTEN is experimental: normal completed trials were verified, but a
+LISTEN-specific interrupted trial and subsequent legacy RUN were not run
+before the operator ended the campaign. Do not equate this with a full
+qualification of LISTEN or of acoustic performance.
