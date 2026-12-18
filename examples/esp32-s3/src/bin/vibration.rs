@@ -1,0 +1,664 @@
+#![no_std]
+#![no_main]
+#![forbid(unsafe_code)]
+
+// TMC-15 experimental chassis vibration bench; no production safety claim.
+use core::{
+    fmt::{Debug, Write as _},
+    panic::PanicInfo,
+};
+use esp_hal::{
+    gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull},
+    rng::Rng,
+    i2c::master::{Config as I2cConfig, I2c, SoftwareTimeout},
+    time::{Duration, Instant, Rate},
+    Blocking,
+    uart::{Config, Uart},
+};
+use iobewi_console::{write_record, LineBuf};
+use log::{error, info};
+use rust_tmc2209::{
+    adapter::esp::{Bounds, EspUart},
+    address::Address,
+    bus::{Budget, Bus, State},
+    config::PreparedConfig,
+    registers::{Chopconf, Gconf, Ifcnt, Pwmconf, Vactual},
+    transport::{Echo, Timing, Transport},
+};
+
+#[path = "../vibration_plan.rs"]
+mod vibration_plan;
+use vibration_plan::{Command, CommandGate, Window, SAMPLE_COUNT};
+use lsm6ds33::{AccelerometerOutput, AccelerometerScale, GyroscopeFullScale, GyroscopeOutput, Lsm6ds33};
+
+esp_bootloader_esp_idf::esp_app_desc!();
+
+const _: () = assert!(iobewi_console::PRIMARY.same(iobewi_console::ConsoleBackend::Uart(0)));
+
+// Hypotheses for this inhibited bench only. NOT measured/qualified bounds.
+const BOUNDS: Bounds = Bounds {
+    timing: Timing {
+        bit: 60,
+        gaps: 2_000,
+        margin: 500,
+        delivery: 40,
+    },
+    master_bit_min: 50,
+    slave_bit_min: 45,
+    tx_guard: 5,
+    snapshot: 50,
+    gpio_guard: 10,
+};
+
+// One complete formatted line, sent over the existing UART0 backend.
+// No competing global logger and no output inside timed transport calls.
+fn write_line(mut line: LineBuf<256>) {
+    line.finish();
+    esp_println::Printer::write_bytes(line.as_bytes());
+}
+
+fn console_print(record: &log::Record<'_>) {
+    let mut line = LineBuf::<256>::new();
+    let _ = write_record(&mut line, record);
+    write_line(line);
+}
+
+#[panic_handler]
+fn panic(info: &PanicInfo<'_>) -> ! {
+    // The panic path must also work before the global logger is installed.
+    let mut line = LineBuf::<256>::new();
+    let _ = write!(line, "PANIC: {}", info);
+    write_line(line);
+    halt()
+}
+
+fn halt() -> ! {
+    loop {
+        core::hint::spin_loop();
+    }
+}
+
+fn must<T, E: Debug>(label: &str, result: Result<T, E>) -> T {
+    match result {
+        Ok(value) => value,
+        Err(error) => {
+            error!("FAIL {}: {:?}", label, error);
+            halt();
+        }
+    }
+}
+
+fn budget() -> Budget {
+    let now = Instant::now().duration_since_epoch().as_micros();
+    let deadline = match now.checked_add(5_000_000) {
+        Some(deadline) => deadline,
+        None => halt(),
+    };
+    Budget {
+        deadline,
+        stage_polls: 200_000,
+        total_polls: 100_000_000,
+    }
+}
+
+fn require(label: &str, pass: bool) {
+    if !pass {
+        error!("FAIL {}", label);
+        halt();
+    }
+}
+
+fn config_budget() -> Budget {
+    let now = Instant::now().duration_since_epoch().as_micros();
+    let deadline = match now.checked_add(10_000_000) {
+        Some(deadline) => deadline,
+        None => halt(),
+    };
+    Budget {
+        deadline,
+        stage_polls: 200_000,
+        total_polls: 300_000_000,
+    }
+}
+
+struct MotorPins<'d> {
+    enn: Output<'d>,
+    dir: Output<'d>,
+    step: Output<'d>,
+}
+
+impl MotorPins<'_> {
+    fn inhibit(&mut self) {
+        self.enn.set_high();
+        self.step.set_low();
+        self.dir.set_low();
+    }
+}
+
+struct DrivePins<'d> {
+    left: MotorPins<'d>,
+    right: MotorPins<'d>,
+}
+
+impl DrivePins<'_> {
+    fn inhibit(&mut self) {
+        self.left.inhibit();
+        self.right.inhibit();
+    }
+
+    fn enable(&mut self, node: usize) {
+        if node == 0 {
+            self.left.enn.set_low();
+        } else if node == 1 {
+            self.right.enn.set_low();
+        }
+    }
+}
+
+#[derive(Debug)]
+enum MotionError {
+    Abort,
+    Clock,
+    PollBudget,
+    Imu,
+    SampleTiming,
+    Clipping,
+    Console,
+}
+
+fn now_us() -> u64 {
+    Instant::now().duration_since_epoch().as_micros()
+}
+
+// Bounded polling even if the monotonic timer stalls. These are software
+// delays, not independently measured STEP waveforms or hard real-time bounds.
+fn wait_us(us: u32) -> Result<(), MotionError> {
+    let mut last = now_us();
+    let deadline = last.checked_add(u64::from(us)).ok_or(MotionError::Clock)?;
+    for _ in 0..1_000_000 {
+        let now = now_us();
+        if now < last {
+            return Err(MotionError::Clock);
+        }
+        if now >= deadline {
+            return Ok(());
+        }
+        last = now;
+    }
+    Err(MotionError::PollBudget)
+}
+
+type Console<'d> = Uart<'d, Blocking>;
+
+// Any RX activity once armed requests abort (send STOP followed by LF).
+// No blocking read; RX fault also aborts. No TX from this HAL handle.
+fn check_abort(console: &mut Console<'_>) -> Result<(), MotionError> {
+    let mut byte = [0];
+    match console.read_buffered(&mut byte) {
+        Ok(0) => Ok(()),
+        Ok(_) => Err(MotionError::Abort),
+        Err(_) => Err(MotionError::Console),
+    }
+}
+
+fn wait_interruptible(console: &mut Console<'_>, milliseconds: u32) -> Result<(), MotionError> {
+    for _ in 0..milliseconds {
+        check_abort(console)?;
+        wait_us(1_000)?;
+    }
+    check_abort(console)
+}
+
+fn wait_for_command(console: &mut Console<'_>) -> Result<Option<Command>, MotionError> {
+    // Drop stale bytes before publishing a new challenge; never accept an
+    // old queued command. A continuously flooded console fails closed.
+    let mut discard = [0; 32];
+    let mut drained = false;
+    for _ in 0..32 {
+        if console.read_buffered(&mut discard).map_err(|_| MotionError::Console)? == 0 {
+            drained = true;
+            break;
+        }
+    }
+    if !drained {
+        return Err(MotionError::Console);
+    }
+    let challenge = Rng::new().random();
+    let mut gate = CommandGate::new(challenge);
+    info!("COMMAND_WAIT nonce={:08x}; BASE nonce | SWEEP nonce | RUN nonce node microsteps rpm; LF", challenge);
+    for _ in 0..120_000 {
+        let mut byte = [0];
+        for _ in 0..32 {
+            if console.read_buffered(&mut byte).map_err(|_| MotionError::Console)? == 0 {
+                break;
+            }
+            if let Some(command) = gate.push(byte[0]) {
+                // Refuse an arm if more bytes are already queued.
+                check_abort(console)?;
+                return Ok(Some(command));
+            }
+        }
+        wait_us(1_000)?;
+    }
+    Ok(None)
+}
+
+// The previously selected no_std driver uses embedded-hal 0.2. The
+// adapter is local to this example; no legacy traits enter the TMC crate.
+struct LegacyI2c<'d>(I2c<'d, Blocking>);
+
+impl embedded_hal_02::blocking::i2c::Write for LegacyI2c<'_> {
+    type Error = esp_hal::i2c::master::Error;
+
+    fn write(&mut self, address: u8, bytes: &[u8]) -> Result<(), Self::Error> {
+        self.0.write(address, bytes)
+    }
+}
+
+impl embedded_hal_02::blocking::i2c::WriteRead for LegacyI2c<'_> {
+    type Error = esp_hal::i2c::master::Error;
+
+    fn write_read(
+        &mut self,
+        address: u8,
+        bytes: &[u8],
+        buffer: &mut [u8],
+    ) -> Result<(), Self::Error> {
+        self.0.write_read(address, bytes, buffer)
+    }
+}
+
+const IMU_ADDR: u8 = 0x6b;
+const MAX_SAMPLE_GAP_US: u64 = 4_000;
+
+fn read_imu<const N: usize>(i2c: &mut I2c<'_, Blocking>, reg: u8) -> Result<[u8; N], MotionError> {
+    let mut buffer = [0; N];
+    i2c.write_read(IMU_ADDR, &[reg], &mut buffer)
+        .map_err(|_| MotionError::Imu)?;
+    Ok(buffer)
+}
+
+fn init_imu(mut i2c: I2c<'_, Blocking>) -> I2c<'_, Blocking> {
+    must("IMU reset", i2c.write(IMU_ADDR, &[0x12, 0x01]));
+    must("IMU reset wait", wait_us(10_000));
+    let mut imu = must(
+        "LSM6DS33 identity",
+        Lsm6ds33::new(LegacyI2c(i2c), IMU_ADDR).map_err(|(_, e)| e),
+    );
+    must("IMU high performance", imu.set_low_power_mode(false));
+    must("IMU accelerometer range", imu.set_accelerometer_scale(AccelerometerScale::G02));
+    must("IMU gyro range", imu.set_gyroscope_scale(GyroscopeFullScale::Dps245));
+    must("IMU accel ODR", imu.set_accelerometer_output(AccelerometerOutput::Rate416));
+    must("IMU gyro ODR", imu.set_gyroscope_output(GyroscopeOutput::Rate416));
+    // The crate exposes converted floats only; use the released bus for
+    // raw coherent burst reads and explicit block-data-update configuration.
+    let mut i2c = imu.release().0;
+    must("IMU BDU", i2c.write(IMU_ADDR, &[0x12, 0x44]));
+    let identity = must("IMU WHO_AM_I", read_imu::<1>(&mut i2c, 0x0f))[0];
+    let ctrl = must("IMU readback", read_imu::<3>(&mut i2c, 0x10));
+    require("IMU settings", identity == 0x69 && ctrl == [0x60, 0x60, 0x44]);
+    info!("IMU_READY addr=6b WHO_AM_I=69 CTRL=60/60/44 ODR=416 accel=2g gyro=245dps");
+    i2c
+}
+
+struct Capture {
+    window: Window,
+    duration_us: u64,
+    min_gap_us: u64,
+    max_gap_us: u64,
+}
+
+fn sample(
+    i2c: &mut I2c<'_, Blocking>,
+    console: &mut Console<'_>,
+) -> Result<([i16; 6], u64), MotionError> {
+    let start = now_us();
+    for _ in 0..64 {
+        check_abort(console)?;
+        let status = read_imu::<1>(i2c, 0x1e)?[0];
+        let now = now_us();
+        if now.checked_sub(start).ok_or(MotionError::Clock)? > 6_000 {
+            return Err(MotionError::SampleTiming);
+        }
+        if status & 3 == 3 {
+            let raw = read_imu::<12>(i2c, 0x22)?;
+            let stamp = now_us();
+            check_abort(console)?;
+            if stamp.checked_sub(start).ok_or(MotionError::Clock)? > 6_000 {
+                return Err(MotionError::SampleTiming);
+            }
+            // OUTX_L_G through OUTZ_H_XL: gyro XYZ, then accel XYZ.
+            let mut values = [0; 6];
+            for (dst, bytes) in values.iter_mut().zip(raw.as_chunks::<2>().0) {
+                *dst = i16::from_le_bytes(*bytes);
+            }
+            return Ok((values, stamp));
+        }
+        wait_us(100)?;
+    }
+    Err(MotionError::SampleTiming)
+}
+
+fn capture(i2c: &mut I2c<'_, Blocking>, console: &mut Console<'_>) -> Result<Capture, MotionError> {
+    // Drop any pending pre-window pair, then consume data-ready pairs only.
+    let _ = sample(i2c, console)?;
+    let mut window = Window::new();
+    let mut first = 0;
+    let mut previous = 0;
+    let mut min_gap = u64::MAX;
+    let mut max_gap = 0;
+    for index in 0..SAMPLE_COUNT {
+        let (values, time) = sample(i2c, console)?;
+        if index == 0 {
+            first = time;
+        } else {
+            let gap = time.checked_sub(previous).ok_or(MotionError::Clock)?;
+            if !(1_000..=MAX_SAMPLE_GAP_US).contains(&gap) {
+                return Err(MotionError::SampleTiming);
+            }
+            min_gap = min_gap.min(gap);
+            max_gap = max_gap.max(gap);
+        }
+        previous = time;
+        if !window.push(values) {
+            return Err(MotionError::Clipping);
+        }
+    }
+    Ok(Capture {
+        window,
+        duration_us: previous.checked_sub(first).ok_or(MotionError::Clock)?,
+        min_gap_us: min_gap,
+        max_gap_us: max_gap,
+    })
+}
+
+fn report(stage: usize, capture: Capture) {
+    info!(
+        "WINDOW stage={} samples={} elapsed_us={} min_gap={} max_gap={}",
+        stage, capture.window.count, capture.duration_us, capture.min_gap_us, capture.max_gap_us
+    );
+    for (axis, stats) in capture.window.axes.into_iter().enumerate() {
+        let rms = stats.rms_milli_lsb(capture.window.count);
+        match rms {
+            Some(rms) => info!(
+                "VIB stage={} axis={} sum={} sum_sq={} min={} max={} rms_milli_lsb={}",
+                stage, axis, stats.sum, stats.sum_sq, stats.min, stats.max, rms
+            ),
+            None => {
+                error!("FAIL statistics stage={}", stage);
+                halt();
+            }
+        }
+    }
+}
+
+fn configure(bus: &mut Bus<EspUart<'_>>, address: Address, profile: PreparedConfig) {
+    let before = must("IFCNT before", bus.read::<Ifcnt>(address, budget())).count();
+    let applied = must(
+        "apply_config",
+        bus.apply_config(address, &profile, config_budget()),
+    );
+    let after = must("IFCNT after", bus.read::<Ifcnt>(address, budget())).count();
+    let gconf = must("GCONF", bus.read::<Gconf>(address, budget())).raw();
+    let chopconf = must("CHOPCONF", bus.read::<Chopconf>(address, budget())).raw();
+    let pwmconf = must("PWMCONF", bus.read::<Pwmconf>(address, budget())).raw();
+    info!(
+        "CONFIG node={} writes={} IFCNT={}->{} GCONF={:08x} CHOPCONF={:08x} PWMCONF={:08x}",
+        address.get(),
+        applied.confirmed_writes,
+        before,
+        after,
+        gconf,
+        chopconf,
+        pwmconf
+    );
+    require(
+        "configuration writes",
+        applied.confirmed_writes == 13 && (after.wrapping_sub(before) & 0xff) == 13,
+    );
+    require(
+        "configuration readback",
+        gconf & Gconf::DESCRIPTOR.write_mask == profile.gconf().raw()
+            && chopconf & Chopconf::DESCRIPTOR.write_mask == profile.chopconf().raw()
+            && pwmconf & Pwmconf::DESCRIPTOR.write_mask == profile.pwmconf().raw(),
+    );
+}
+
+fn check_nodes(bus: &mut Bus<EspUart<'_>>, addresses: [Address; 2], stage: usize) {
+    require("bus ready", bus.state() == State::Ready);
+    for address in addresses {
+        let sample = must("diagnostics", bus.diagnostics(address, budget()));
+        let raw = sample.raw();
+        let driver = raw.driver_status();
+        let before = raw.global_before();
+        let after = raw.global_after();
+        info!(
+            "DIAG stage={} node={} IOIN={:08x} GSTAT={:08x}/{:08x} DRV_STATUS={:08x}",
+            stage,
+            address.get(),
+            raw.pins.raw(),
+            raw.gstat_before.raw(),
+            raw.gstat_after.raw(),
+            raw.driver.raw()
+        );
+        info!(
+            "SEQ stage={} node={} MSCNT={:08x} MSCURACT={:08x} TSTEP={:08x}",
+            stage,
+            address.get(),
+            raw.position.raw(),
+            raw.phase_targets.raw(),
+            raw.step.raw()
+        );
+        require(
+            "inhibited IOIN identity",
+            raw.pins.version() == 0x21
+                && raw.pins.enn() == 1
+                && raw.pins.step() == 0
+                && raw.pins.dir() == 0
+                && raw.pins.spread_en() == 0
+                && (raw.pins.ms1() | (raw.pins.ms2() << 1)) == u32::from(address.get()),
+        );
+        require(
+            "diagnostic fault",
+            !driver.fault_indicated()
+                && !driver.overtemperature_warning
+                && !before.reset
+                && !before.driver_error
+                && !before.charge_pump_undervoltage
+                && !after.reset
+                && !after.driver_error
+                && !after.charge_pump_undervoltage,
+        );
+    }
+}
+
+
+fn finish_capture(stage: usize, result: Result<Capture, MotionError>) -> bool {
+    match result {
+        Ok(capture) => {
+            report(stage, capture);
+            true
+        }
+        Err(MotionError::Abort) => {
+            info!("STOPPED stage={}; drivers inhibited", stage);
+            false
+        }
+        Err(error) => {
+            error!("FAIL sample stage={} cause={:?}; drivers inhibited", stage, error);
+            halt();
+        }
+    }
+}
+
+fn write_velocity(bus: &mut Bus<EspUart<'_>>, address: Address, code: i32) {
+    let initial = must("VACTUAL word", Vactual::from_write(0));
+    let command = must("velocity encoding", initial.with_velocity(code));
+    must("VACTUAL write", bus.write(address, command, budget()));
+    info!("VELOCITY node={} code={} confirmed", address.get(), code);
+}
+
+struct Bench<'d> {
+    pins: DrivePins<'d>,
+    console: Console<'d>,
+    bus: Bus<EspUart<'d>>,
+    i2c: I2c<'d, Blocking>,
+    addresses: [Address; 2],
+}
+
+impl Bench<'_> {
+    fn baseline(&mut self, stage: usize) -> bool {
+        self.pins.inhibit();
+        info!("BASELINE stage={}; drivers inhibited", stage);
+        finish_capture(stage, capture(&mut self.i2c, &mut self.console))
+    }
+
+    fn measure(&mut self, stage: usize, node: usize, microsteps: u16, milli_rpm: i64) -> bool {
+        self.pins.inhibit();
+        if let Err(error) = check_abort(&mut self.console) {
+            return finish_capture(stage, Err(error));
+        }
+        check_nodes(&mut self.bus, self.addresses, stage);
+        let address = self.addresses[node];
+        configure(
+            &mut self.bus,
+            address,
+            must("profile", vibration_plan::prepare(microsteps)),
+        );
+        let code = must("velocity", vibration_plan::velocity(microsteps, milli_rpm)).code();
+        info!(
+            "TRIAL stage={} node={} microsteps={} nominal_milli_rpm={} code={}",
+            stage, address.get(), microsteps, milli_rpm, code
+        );
+        // Stationary tuning interval with confirmed VACTUAL=0.
+        // Never log or access the TMC bus with ENN low.
+        if let Err(error) = check_abort(&mut self.console) {
+            return finish_capture(stage, Err(error));
+        }
+        self.pins.enable(node);
+        let stationary = wait_interruptible(&mut self.console, 500);
+        self.pins.inhibit();
+        if let Err(error) = stationary {
+            return finish_capture(stage, Err(error));
+        }
+        write_velocity(&mut self.bus, address, code);
+        let result = (|| {
+            check_abort(&mut self.console)?;
+            self.pins.enable(node);
+            wait_interruptible(&mut self.console, 500)?;
+            capture(&mut self.i2c, &mut self.console)
+        })();
+        // Local inhibition FIRST, including on STOP and sample failure.
+        self.pins.inhibit();
+        write_velocity(&mut self.bus, address, 0);
+        let completed = finish_capture(stage, result);
+        check_nodes(&mut self.bus, self.addresses, stage);
+        if completed {
+            if let Err(error) = wait_interruptible(&mut self.console, 500) {
+                return finish_capture(stage, Err(error));
+            }
+        }
+        completed
+    }
+
+    fn sweep(&mut self) -> bool {
+        if !self.baseline(0) {
+            return false;
+        }
+        for index in 0..20 {
+            let trial = must("trial", vibration_plan::trial(index).ok_or(MotionError::Clock));
+            info!("REPEAT stage={} repeat={}", index + 1, trial.repeat);
+            if !self.measure(index + 1, trial.node, trial.microsteps, vibration_plan::RPM_MILLI) {
+                return false;
+            }
+        }
+        self.baseline(21)
+    }
+}
+
+#[esp_hal::main]
+fn main() -> ! {
+    let p = esp_hal::init(esp_hal::Config::default());
+    // Hardware must prevent motion during reset/boot; this application is
+    // not an emergency stop. Establish independent power isolation.
+    let mut pins = DrivePins {
+        left: MotorPins {
+            enn: Output::new(p.GPIO7, Level::High, OutputConfig::default()),
+            dir: Output::new(p.GPIO15, Level::Low, OutputConfig::default()),
+            step: Output::new(p.GPIO16, Level::Low, OutputConfig::default()),
+        },
+        right: MotorPins {
+            enn: Output::new(p.GPIO13, Level::High, OutputConfig::default()),
+            dir: Output::new(p.GPIO14, Level::Low, OutputConfig::default()),
+            step: Output::new(p.GPIO21, Level::Low, OutputConfig::default()),
+        },
+    };
+    pins.inhibit();
+    iobewi_log::install(console_print, module_path!());
+    core::hint::black_box(&iobewi_console::STAMP);
+    // Initialize BOTH UARTs before normal UART0 logging: shared FIFO memory.
+    let console = must(
+        "console UART0",
+        Uart::new(p.UART0, Config::default().with_baudrate(115_200)),
+    )
+    .with_tx(p.GPIO43)
+    .with_rx(p.GPIO44);
+    let uart = must(
+        "uart",
+        Uart::new(p.UART1, Config::default().with_baudrate(19_200)),
+    )
+    .with_tx(p.GPIO9)
+    .with_rx(p.GPIO8);
+    info!("TMC-15 EXPERIMENTAL: vibrations, VACTUAL, explicit serial RUN/SWEEP");
+    let monitor = Input::new(p.GPIO17, InputConfig::default().with_pull(Pull::None));
+    let adapter = must("adapter", EspUart::new(uart, monitor, BOUNDS));
+    let timing = adapter.timing();
+    let addresses = [
+        must("left", Address::new(0)),
+        must("right", Address::new(1)),
+    ];
+    let mut bus = must(
+        "bus",
+        Bus::new(Transport::new(adapter), &addresses, timing, Echo::Present),
+    );
+
+    let i2c = must(
+        "I2C",
+        I2c::new(
+            p.I2C0,
+            I2cConfig::default()
+                .with_frequency(Rate::from_khz(400))
+                .with_software_timeout(SoftwareTimeout::Transaction(Duration::from_millis(5))),
+        ),
+    )
+    .with_sda(p.GPIO1)
+    .with_scl(p.GPIO2);
+    let i2c = init_imu(i2c);
+    must("initialize", bus.initialize(budget()));
+    check_nodes(&mut bus, addresses, 0);
+    for address in addresses {
+        configure(&mut bus, address, must("profile", vibration_plan::prepare(16)));
+    }
+    check_nodes(&mut bus, addresses, 0);
+    let mut bench = Bench { pins, console, bus, i2c, addresses };
+    loop {
+        bench.pins.inhibit();
+        match must("command wait", wait_for_command(&mut bench.console)) {
+            Some(command) => {
+                let completed = match command {
+                    Command::Baseline => bench.baseline(0),
+                    Command::Sweep => bench.sweep(),
+                    Command::Run { node, microsteps, milli_rpm } => {
+                        bench.measure(1, node, microsteps, milli_rpm)
+                    }
+                };
+                bench.pins.inhibit();
+                if completed {
+                    info!("VIBRATION_FINISHED; drivers inhibited");
+                } else {
+                    info!("COMMAND_ABORTED; drivers inhibited");
+                }
+            }
+            None => info!("ARM_TIMEOUT; drivers inhibited; new command required"),
+        }
+    }
+}

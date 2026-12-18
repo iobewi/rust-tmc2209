@@ -1,0 +1,18 @@
+name: TMC-15 temporary resolve
+on:
+  push:
+    branches: [feat/tmc15-vibration-bench]
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo +stable metadata --manifest-path examples/esp32-s3/Cargo.toml --format-version 1 > /tmp/metadata.json
+      - run: cargo fmt --all && cargo +stable fmt --all --manifest-path examples/esp32-s3/Cargo.toml
+      - run: |
+          echo 'PATCH_BEGIN'
+          git diff -- examples/esp32-s3/Cargo.lock examples/esp32-s3/src/bin/vibration.rs examples/esp32-s3/src/vibration_plan.rs tests/vibration_plan.rs
+          echo 'PATCH_END'
+      - run: cargo test --release --locked && cargo clippy --locked --all-targets -- -D warnings

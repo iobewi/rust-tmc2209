@@ -194,3 +194,12 @@ Use independent power removal, not this button as an emergency stop.
 Verify the actual button mapping, wiring and physical clearance before
 delivery through IDLab. See qualification/TMC-14.md for limits,
 exact settings and acceptance; no direct flash or unattended run.
+
+## TMC-15 interactive vibration bench
+
+Build `cargo +esp build --release --locked --bin vibration`.
+The existing physical UART0 console accepts bounded `BASE`, `RUN` and
+`SWEEP` commands using the current challenge printed by `COMMAND_WAIT`.
+No BOOT button needed. Send `STOP` to request inhibition; not an emergency stop.
+See [TMC-15](../../qualification/TMC-15.md) for parameters, safeguards,
+MinIMU wiring, independent qualification and interpretation.

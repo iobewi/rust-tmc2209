@@ -1,0 +1,206 @@
+//! Host-testable TMC-15 compare plan and integer vibration statistics.
+use rust_tmc2209::{
+    config::{ChopperMode, ConfigError, MotionMode, MotorConfig, PreparedConfig},
+    helpers::{
+        current::{Reference, Vsense},
+        velocity::{self, VelocitySetting},
+        ConversionError,
+    },
+    registers::{Chopconf, Pwmconf},
+};
+
+pub const RESOLUTIONS: [u16; 5] = [16, 32, 64, 128, 256];
+pub const SAMPLE_COUNT: u32 = 1024;
+pub const RPM_MILLI: i64 = 30_000;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Trial {
+    pub node: usize,
+    pub microsteps: u16,
+    pub repeat: usize,
+}
+
+// Forward and reverse resolution ordering; alternate the motor order.
+pub fn trial(index: usize) -> Option<Trial> {
+    if index >= 20 {
+        return None;
+    }
+    let repeat = index / 10;
+    let pair = (index % 10) / 2;
+    let resolution = if repeat == 0 { pair } else { 4 - pair };
+    Some(Trial {
+        node: (index + repeat) % 2,
+        microsteps: RESOLUTIONS[resolution],
+        repeat,
+    })
+}
+
+pub fn prepare(microsteps: u16) -> Result<PreparedConfig, ConfigError> {
+    MotorConfig {
+        sense_microohms: 110_000,
+        vsense: Vsense::Low,
+        reference: Reference::Internal,
+        clock_hz: 12_000_000,
+        run_rms_microamps: 400_000,
+        hold_rms_microamps: 200_000,
+        microsteps,
+        interpolate: true,
+        reverse: false,
+        chopper: ChopperMode::StealthChop {
+            upper_step_millihz: None,
+        },
+        motion: MotionMode::InternalVelocity,
+        powerdown_min_microseconds: 50_000,
+        hold_delay_min_microseconds: 25_000,
+        chopconf: Chopconf::from_write(0x10010053)?,
+        pwmconf: Pwmconf::from_write(0xc10d0024)?,
+        stall: None,
+    }
+    .prepare()
+}
+
+pub fn velocity(microsteps: u16, milli_rpm: i64) -> Result<VelocitySetting, ConversionError> {
+    velocity::from_milli_rpm(milli_rpm, 12_000_000, 200, microsteps)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AxisStats {
+    pub sum: i64,
+    pub sum_sq: u64,
+    pub min: i16,
+    pub max: i16,
+}
+
+impl AxisStats {
+    const EMPTY: Self = Self {
+        sum: 0,
+        sum_sq: 0,
+        min: i16::MAX,
+        max: i16::MIN,
+    };
+
+    // Mean-removed population RMS, rounded down, in thousandths of raw LSB.
+    pub fn rms_milli_lsb(self, count: u32) -> Option<u64> {
+        if count == 0 || count > SAMPLE_COUNT {
+            return None;
+        }
+        let n = u128::from(count);
+        let variance = n
+            .checked_mul(u128::from(self.sum_sq))?
+            .checked_sub(u128::from(self.sum.unsigned_abs()).pow(2))?;
+        let scaled = variance.checked_mul(1_000_000)? / (n * n);
+        u64::try_from(scaled.isqrt()).ok()
+    }
+}
+
+#[derive(Debug)]
+pub struct Window {
+    pub axes: [AxisStats; 6],
+    pub count: u32,
+}
+
+impl Window {
+    pub const fn new() -> Self {
+        Self {
+            axes: [AxisStats::EMPTY; 6],
+            count: 0,
+        }
+    }
+
+    /// Reject clipping and excess samples without changing previous statistics.
+    pub fn push(&mut self, values: [i16; 6]) -> bool {
+        if self.count >= SAMPLE_COUNT || values.iter().any(|v| v.unsigned_abs() >= 32_760) {
+            return false;
+        }
+        for (axis, sample) in self.axes.iter_mut().zip(values) {
+            let v = i64::from(sample);
+            axis.sum += v;
+            axis.sum_sq += v.unsigned_abs().pow(2);
+            axis.min = axis.min.min(sample);
+            axis.max = axis.max.max(sample);
+        }
+        self.count += 1;
+        true
+    }
+}
+
+/// Commands are deliberately limited to the experimental envelope.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Command {
+    Baseline,
+    Sweep,
+    Run { node: usize, microsteps: u16, milli_rpm: i64 },
+}
+
+pub fn parse_command(line: &[u8], challenge: u32) -> Option<Command> {
+    let line = core::str::from_utf8(line).ok()?;
+    let mut fields = line.split_ascii_whitespace();
+    let action = fields.next()?;
+    let nonce = fields.next()?;
+    if nonce.len() != 8 || u32::from_str_radix(nonce, 16).ok()? != challenge {
+        return None;
+    }
+    let command = match action {
+        "BASE" => Command::Baseline,
+        "SWEEP" => Command::Sweep,
+        "RUN" => {
+            let node = fields.next()?.parse::<usize>().ok()?;
+            let microsteps = fields.next()?.parse::<u16>().ok()?;
+            let rpm = fields.next()?.parse::<i64>().ok()?;
+            if node > 1 || !RESOLUTIONS.contains(&microsteps) || !(5..=30).contains(&rpm.unsigned_abs()) {
+                return None;
+            }
+            Command::Run { node, microsteps, milli_rpm: rpm * 1000 }
+        }
+        _ => return None,
+    };
+    if fields.next().is_some() {
+        return None;
+    }
+    Some(command)
+}
+
+// One bounded line, one command, no automatic replay.
+pub struct CommandGate {
+    challenge: u32,
+    buffer: [u8; 64],
+    len: usize,
+    overflow: bool,
+    consumed: bool,
+}
+
+impl CommandGate {
+    pub const fn new(challenge: u32) -> Self {
+        Self {
+            challenge,
+            buffer: [0; 64],
+            len: 0,
+            overflow: false,
+            consumed: false,
+        }
+    }
+
+    pub fn push(&mut self, byte: u8) -> Option<Command> {
+        if self.consumed {
+            return None;
+        }
+        if byte == b'\n' {
+            let result = if self.overflow {
+                None
+            } else {
+                parse_command(&self.buffer[..self.len], self.challenge)
+            };
+            self.consumed = result.is_some();
+            self.len = 0;
+            self.overflow = false;
+            return result;
+        }
+        if let Some(slot) = self.buffer.get_mut(self.len) {
+            *slot = byte;
+            self.len += 1;
+        } else {
+            self.overflow = true;
+        }
+        None
+    }
+}
