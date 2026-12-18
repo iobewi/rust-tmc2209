@@ -904,7 +904,17 @@ fn tmc18_dual_plan_is_bounded_and_sign_changes_pass_through_zero() {
 
     assert_eq!(
         DUAL_RPM,
-        [[0, 0], [10, 10], [10, 5], [5, 10], [0, 0], [10, -10], [0, 0], [-10, 10], [0, 0]]
+        [
+            [0, 0],
+            [10, 10],
+            [10, 5],
+            [5, 10],
+            [0, 0],
+            [10, -10],
+            [0, 0],
+            [-10, 10],
+            [0, 0]
+        ]
     );
     assert_eq!(DUAL_SAMPLES, 256);
     assert_eq!(RAMP_HOLD_US * DUAL_RPM.len() as u64, 18_000_000);
@@ -938,11 +948,15 @@ fn tmc18_dual_command_is_strict_and_consumes_nonce() {
     let nonce = 0x12ab34cd;
     assert_eq!(
         parse_command(b"DUAL 12ab34cd lr", nonce),
-        Some(Command::Dual { order: DualOrder::LeftFirst })
+        Some(Command::Dual {
+            order: DualOrder::LeftFirst
+        })
     );
     assert_eq!(
         parse_command(b"DUAL 12ab34cd rl", nonce),
-        Some(Command::Dual { order: DualOrder::RightFirst })
+        Some(Command::Dual {
+            order: DualOrder::RightFirst
+        })
     );
     for invalid in [
         b"DUAL 12ab34ce lr".as_slice(),
@@ -964,7 +978,9 @@ fn tmc18_dual_command_is_strict_and_consumes_nonce() {
     let mut bytes = b"DUAL 12ab34cd rl\n".iter().copied();
     assert_eq!(
         gate.poll(|| Ok::<_, ()>(bytes.next())),
-        Ok(GatePoll::Ready(Command::Dual { order: DualOrder::RightFirst }))
+        Ok(GatePoll::Ready(Command::Dual {
+            order: DualOrder::RightFirst
+        }))
     );
     let mut bytes = b"DUAL 12ab34cd lr\n".iter().copied();
     assert_eq!(

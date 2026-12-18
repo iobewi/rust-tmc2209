@@ -411,7 +411,9 @@ impl Window {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
     Baseline,
-    Dual { order: DualOrder },
+    Dual {
+        order: DualOrder,
+    },
     Ramp {
         node: usize,
     },

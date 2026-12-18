@@ -35,10 +35,10 @@ use lsm6ds33::{
 };
 use session_trace::{crc32_update, Trace, TraceBuffer, TraceEvent, BLOCK_FRAMES};
 use vibration_plan::{
-    AcousticProfile, Command, CommandGate, CompareOrder, DualOrder, GatePoll, OperatingPoint, SessionMode,
-    Window, ACOUSTIC_POINT, COMPARE_COUNT, DYNAMIC_RPM, DYNAMIC_WRITE_BUDGET_US, DUAL_RPM, DUAL_SAMPLES, RAMP_HOLD_US,
-    RAMP_PERIOD_US, RAMP_RPM, REVERSE_RPM, SAMPLE_COUNT, SESSION_HIGH_US, SESSION_PULSES,
-    SESSION_RELEASE_SAMPLE, SESSION_SWITCH_SAMPLE,
+    AcousticProfile, Command, CommandGate, CompareOrder, DualOrder, GatePoll, OperatingPoint,
+    SessionMode, Window, ACOUSTIC_POINT, COMPARE_COUNT, DUAL_RPM, DUAL_SAMPLES, DYNAMIC_RPM,
+    DYNAMIC_WRITE_BUDGET_US, RAMP_HOLD_US, RAMP_PERIOD_US, RAMP_RPM, REVERSE_RPM, SAMPLE_COUNT,
+    SESSION_HIGH_US, SESSION_PULSES, SESSION_RELEASE_SAMPLE, SESSION_SWITCH_SAMPLE,
 };
 
 static SESSION_TRACE: TraceBuffer = TraceBuffer::new();
@@ -1340,9 +1340,8 @@ impl Bench<'_> {
             );
         }
         check_nodes(&mut self.bus, addresses, 1);
-        let before = addresses.map(|address| {
-            must("dual IFCNT", self.bus.read::<Ifcnt>(address, budget())).count()
-        });
+        let before = addresses
+            .map(|address| must("dual IFCNT", self.bus.read::<Ifcnt>(address, budget())).count());
         let codes = DUAL_RPM.map(|pair| {
             pair.map(|rpm| must("dual speed", vibration_plan::velocity(16, rpm * 1000)).code())
         });
@@ -1362,7 +1361,10 @@ impl Bench<'_> {
         let mut end_us = 0;
         info!(
             "DUAL_BEGIN order={:?} pairs={} dwell_us={} samples={}",
-            order, DUAL_RPM.len(), RAMP_HOLD_US, DUAL_SAMPLES
+            order,
+            DUAL_RPM.len(),
+            RAMP_HOLD_US,
+            DUAL_SAMPLES
         );
         let result: Result<(), DynamicError> = (|| {
             check_abort(&mut self.console)?;
@@ -1449,7 +1451,10 @@ impl Bench<'_> {
                         dynamic_write(&mut self.bus, addresses[node], zero, now_us()),
                     );
                     confirmed[node] += 1;
-                    info!("DUAL_CLEANUP node={} code=0 confirmed; drivers inhibited", node);
+                    info!(
+                        "DUAL_CLEANUP node={} code=0 confirmed; drivers inhibited",
+                        node
+                    );
                 }
                 match error {
                     MotionError::Abort => {
@@ -1482,8 +1487,12 @@ impl Bench<'_> {
                 if let Some(stamp) = pair[node] {
                     info!(
                         "DUAL_WRITE index={} node={} rpm={} code={} start_us={} confirmed_us={}",
-                        index, node, DUAL_RPM[index][node], codes[index][node],
-                        stamp.start_us, stamp.confirmed_us
+                        index,
+                        node,
+                        DUAL_RPM[index][node],
+                        codes[index][node],
+                        stamp.start_us,
+                        stamp.confirmed_us
                     );
                 }
             }
@@ -1495,7 +1504,9 @@ impl Bench<'_> {
                 info!("DUAL_PAIR index={} start_us={} confirmed_us={} first_us={} duration_us={} samples={} min_gap={} max_gap={}",
                     index, record.start_us, record.confirmed_us, record.first_us,
                     record.duration_us, DUAL_SAMPLES, record.min_gap_us, record.max_gap_us);
-                for (axis, (rms, peak)) in record.rms.into_iter().zip(record.peak_to_peak).enumerate() {
+                for (axis, (rms, peak)) in
+                    record.rms.into_iter().zip(record.peak_to_peak).enumerate()
+                {
                     info!(
                         "DUAL_VIB index={} axis={} rms_milli_lsb={} peak_to_peak={}",
                         index, axis, rms, peak
@@ -1510,7 +1521,8 @@ impl Bench<'_> {
             }
             info!(
                 "DUAL_DONE pairs={} final_code=0/0 end_us={}; drivers inhibited",
-                DUAL_RPM.len(), end_us
+                DUAL_RPM.len(),
+                end_us
             );
         }
         completed
