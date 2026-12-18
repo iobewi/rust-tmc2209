@@ -371,6 +371,7 @@ fn benchmark(bus: &mut Bus<EspUart<'_>>, addresses: [Address; 2]) {
 
     // No extra reads/logs between the two verified writes; separate pair
     // measurements from the individual peer-isolation measurements.
+    #[cfg(not(feature = "uart-production-soak"))]
     for round in 0..PAIRS {
         for address in addresses {
             check_pins(
