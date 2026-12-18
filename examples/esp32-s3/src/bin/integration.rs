@@ -327,7 +327,10 @@ fn benchmark(bus: &mut Bus<EspUart<'_>>, addresses: [Address; 2]) {
     );
     let soak_start = now();
     if SOAK {
-        info!("SOAK_BEGIN reads=50000 writes=50000 checkpoint_rounds={}", CHECKPOINT);
+        info!(
+            "SOAK_BEGIN reads=50000 writes=50000 checkpoint_rounds={}",
+            CHECKPOINT
+        );
     }
     for round in 0..ROUNDS {
         for (node, address) in addresses.into_iter().enumerate() {
@@ -462,7 +465,10 @@ fn recover_absent(transport: &mut Transport<EspUart<'_>>) {
         must("absent address", Address::new(2)),
         must("IOIN address", RegisterAddress::new(6)),
     );
-    let wire = must("wire window", PROFILE.timing.wire_window().ok_or("overflow"));
+    let wire = must(
+        "wire window",
+        PROFILE.timing.wire_window().ok_or("overflow"),
+    );
     let recovery = must(
         "recovery window",
         PROFILE.timing.recovery_window().ok_or("overflow"),
@@ -475,7 +481,9 @@ fn recover_absent(transport: &mut Transport<EspUart<'_>>) {
         );
         let idle_end = must(
             "idle deadline",
-            delivery.checked_sub(PROFILE.timing.delivery).ok_or("overflow"),
+            delivery
+                .checked_sub(PROFILE.timing.delivery)
+                .ok_or("overflow"),
         );
         (from, idle_end, delivery)
     };
