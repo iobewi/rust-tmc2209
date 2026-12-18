@@ -1,5 +1,5 @@
 use rust_tmc2209::transport::{
-    Echo, EchoEvent, Error, Limit, Progress, Tick, Timing, Transport, Uart,
+    Echo, EchoEvent, Error, Limit, Progress, Tick, Timing, TranscriptEvent, Transport, Uart,
 };
 
 #[derive(Default)]
@@ -17,6 +17,7 @@ struct Fake {
     complete: bool,
     end: Tick,
     armed: bool,
+    transcript_count: Option<usize>,
 }
 
 impl Uart for Fake {
@@ -77,6 +78,27 @@ impl Uart for Fake {
             .unwrap_or(EchoEvent::Unavailable);
         self.echo_offset += 1;
         Ok(event)
+    }
+
+    fn try_transcript(
+        &mut self,
+        _from: Tick,
+        _idle_through: Tick,
+        _delivery_through: Tick,
+        bytes: &mut [u8],
+    ) -> Result<TranscriptEvent, Self::Error> {
+        self.time += self.step;
+        if self.fault {
+            return Err("framing");
+        }
+        if self.zero {
+            return Ok(TranscriptEvent::Pending);
+        }
+        let Some(count) = self.transcript_count else {
+            return Ok(TranscriptEvent::Unavailable);
+        };
+        bytes[..self.reads.len()].copy_from_slice(&self.reads);
+        Ok(TranscriptEvent::Complete(count))
     }
 
     fn try_tx_complete(&mut self) -> Result<Progress<Tick>, Self::Error> {
@@ -297,5 +319,105 @@ fn echo_requires_proven_end() {
     assert_eq!(
         transport.verify_echo(Echo::Present, &[5], limit()),
         Err(Error::PollBudget)
+    );
+}
+
+#[test]
+fn transcript_exact_length_prefix_and_completion_boundary() {
+    let request = [5, 0, 6, 9];
+    let mut raw = request.to_vec();
+    raw.extend_from_slice(&[5, 255, 6, 1, 2, 3, 4, 8]);
+    for count in 0..=14 {
+        let mut transport = Transport::new(Fake {
+            reads: raw.clone(),
+            transcript_count: Some(count),
+            step: 30,
+            ..Fake::default()
+        });
+        let mut reply = [0xaa; 8];
+        let result = transport.transcript(&request, &mut reply, 10, 20, 30, limit());
+        if count == 12 {
+            assert_eq!(result, Ok(()));
+            assert_eq!(reply, raw[4..]);
+        } else {
+            assert_eq!(
+                result,
+                Err(if count > 13 {
+                    Error::InvalidCount
+                } else {
+                    Error::TranscriptLength {
+                        expected: 12,
+                        received: count,
+                    }
+                })
+            );
+            assert_eq!(reply, [0xaa; 8]);
+        }
+    }
+    raw[0] ^= 1;
+    let mut transport = Transport::new(Fake {
+        reads: raw,
+        transcript_count: Some(12),
+        step: 30,
+        ..Fake::default()
+    });
+    let mut reply = [0xaa; 8];
+    assert_eq!(
+        transport.transcript(&request, &mut reply, 10, 20, 30, limit()),
+        Err(Error::EchoMismatch {
+            expected: 5,
+            received: 4
+        })
+    );
+    assert_eq!(reply, [0xaa; 8]);
+}
+
+#[test]
+fn transcript_never_accepts_early_unsupported_or_unbounded_completion() {
+    let mut t = Transport::new(Fake::default());
+    assert_eq!(
+        t.transcript(&[5; 8], &mut [], 10, 20, 30, limit()),
+        Err(Error::TranscriptUnavailable)
+    );
+    assert_eq!(
+        t.verify_echo(Echo::Transcript, &[5; 8], limit()),
+        Err(Error::TranscriptUnavailable)
+    );
+    assert_eq!(
+        t.transcript(&[5; 8], &mut [], 20, 10, 30, limit()),
+        Err(Error::InvalidInterval)
+    );
+    let mut t = Transport::new(Fake {
+        transcript_count: Some(8),
+        ..Fake::default()
+    });
+    assert_eq!(
+        t.transcript(&[5; 8], &mut [], 10, 20, 30, limit()),
+        Err(Error::InvalidTimestamp)
+    );
+    let mut t = Transport::new(Fake {
+        zero: true,
+        ..Fake::default()
+    });
+    assert_eq!(
+        t.transcript(&[5; 8], &mut [], 10, 20, 30, limit()),
+        Err(Error::PollBudget)
+    );
+    let mut t = Transport::new(Fake {
+        zero: true,
+        step: 100,
+        ..Fake::default()
+    });
+    assert_eq!(
+        t.transcript(&[5; 8], &mut [], 10, 20, 30, limit()),
+        Err(Error::Deadline)
+    );
+    let mut t = Transport::new(Fake {
+        fault: true,
+        ..Fake::default()
+    });
+    assert_eq!(
+        t.transcript(&[5; 8], &mut [], 10, 20, 30, limit()),
+        Err(Error::Adapter("framing"))
     );
 }

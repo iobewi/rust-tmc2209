@@ -315,3 +315,75 @@ write-start skew and 219 ms per confirmed pair at 19200 baud. E5 REVERSE
 electrically passed with an unexplained final held-zero IMU disturbance.
 No visual direction, mechanical timing, physical transport or production
 safety qualification. See TMC-18.md for the retained reservation.
+
+### TMC-19A — inhibited UART benchmark
+
+Existing probe and integration binaries support build-time `uart-57600`
+(also enables `uart-bench`); `uart-bench` alone benchmarks the original
+19200 baud. Only UART1 changes; UART0 console stays at its current rate.
+Default builds and all motion binaries remain at 19200 baud.
+
+`cargo +esp build --release --locked --bin integration --features uart-57600`
+
+The integration benchmark uses only typed VACTUAL=0 writes, ENN high
+and STEP/DIR low, with independent inhibition required even during reset.
+It logs 100 IOIN reads and verified zero writes per node with peer
+counter checks, followed by 20 alternating-order pairs. All higher-rate
+bounds are experimental; a missed echo window halts, never retries.
+Use the read-only existing tmc2209-s3-probe first, also built with
+uart-57600. See [TMC-19](../../qualification/TMC-19.md).
+
+TMC-19A-R1: the original 57600 integration failed its bootstrap echo
+window despite a passing read-only probe. The adapter now distinguishes
+valid outbound writes (no reply) from reads; only reads require the
+8-bit reset reply cutoff. Both enforce TxDone, delivery, snapshot and
+exact echo checks. No bound or guard is reduced. Repeat the inhibited
+19200 reference and accelerated benchmark under the R1 mandate before
+claiming higher-rate support.
+
+### TMC-19B — experimental 115200 baud
+
+Build the same probe and integration with `--features uart-115200`.
+If both rate features are enabled, 115200 takes precedence. Default
+and 57600 profiles retain their original cutoff. The 115200 and faster integration profiles opt into
+the B-R1 experimental full transcript policy: exact 4+8 read or 8-byte
+write, CRC, unchanged idle and delivery guard, no silent tail discard.
+It supersedes the failed B FIFO visibility hypothesis; physical bounds
+remain unqualified. See [qualification/TMC-19](../../qualification/TMC-19.md).
+The firmware keeps both motors inhibited. No motor use based on a benchmark PASS.
+
+
+### TMC-19C — experimental 230400 and 460800 baud
+
+Use `--features uart-230400` or `--features uart-460800` on the same
+probe and integration binaries. Both enable uart-bench. Combining
+features selects the highest baud. UART0 and every motion binary
+remain unchanged. Full transcript mode is used at 115200 and above.
+Recovery windows: 3940 us (230400), 3380 us (460800); fixed guards
+unchanged and unqualified. Run 230400 first and proceed to 460800
+only after successful qualification and operator authorization.
+See [TMC-19 phase C](../../qualification/TMC-19.md). Both drivers
+remain independently inhibited and no motor operation is qualified.
+
+
+### TMC-19D — 230400 IOBEWI functional reference (physical qualification blocked)
+
+- `uart-production`: short inhibited integration benchmark and probe
+  at 230400; adds PROD_BOOT reset evidence.
+- `uart-production-soak`: 100000 primary typed operations, compact
+  checkpoints, about 50 min; no movement.
+- `uart-production-recovery`: absent node 2 read, explicit transport
+  recovery and Bus budget-fault recovery, then short benchmark.
+- `uart-production-motion`: existing nonce-gated vibration binary
+  at 230400 transcript mode, no automatic motion; separate operator
+  authorization, supervision and independent cutoff mandatory.
+
+Production features force 230400 for integration/probe even when
+combined with other rate features. Only the explicit motion feature
+changes vibration's UART1 profile. Default remains unchanged.
+Independent D-R1 functional PASS on 5df7f71: 20 warm and 10 cold starts,
+100000 primary endurance operations in 48.9 min, recovery, motion and STOP.
+Select the explicit production features for the IOBEWI reference; defaults
+remain unchanged. Physical D6 remains BLOCKED, IMU disturbance unresolved.
+Ensure VM/VIO ready before MCU initialization. See the
+[final report and limitations](../../qualification/TMC-19.md#final-report-and-closure--tmc-19d-r1).

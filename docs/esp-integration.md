@@ -89,10 +89,17 @@ wire, which does not elicit a reply.
 Echo is collected into a nine-byte staging buffer during TX completion
 polling whenever RX has data. A final snapshot is taken during the same
 polling stage, after the conservative TxDone bound plus delivery, even
-if the FIFO appears empty. Each snapshot must fit entirely before the
-unchanged earliest possible reply boundary. No staged bytes are published
-until that final snapshot succeeds. A missed window returns Unavailable,
-never guessed echo based on bytes or count. The caller's snapshot bound
+if the FIFO appears empty. Each read snapshot must fit entirely before the earliest possible reply
+boundary, using the reset turnaround. TMC-19A-R1 distinguishes validated
+outbound write datagrams: intact writes have no reply, so their snapshots
+use a finite local deadline (submission timestamp + existing wire window)
+without a fictitious read turnaround. Frame shape, address, direction
+and CRC are checked before transmission. Both kinds still require the
+same TxDone, delivery, snapshot and exact echo checks; the subsequent
+bus guard is unchanged. No staged bytes are published
+until that final snapshot succeeds. A missed window fails closed, never guessed echo based on bytes or count.
+An expired capture window or invalid snapshot is reported with its timing
+and transmitted length via EspError; no output occurs inside the adapter. The caller's snapshot bound
 must cover preemption and HAL execution; a measured overrun invalidates
 the candidate profile and transaction. A ninth classified byte is extra
 echo. Cancellation never continues echo capture and recovery clears
@@ -118,3 +125,60 @@ esp-hal 1.1.1 on S3. A finite hardware synchronization bound (or a bounded
 alternative) remains required; the synchronous transport cannot preempt
 that HAL call. This is a production qualification blocker, not solved by
 the experimental polling budget.
+
+## TMC-19B — optional RX FIFO visibility bound
+
+At 115200 baud the original wire-start cutoff is insufficient with the
+existing delivery and snapshot margins. An opt-in constructor
+`EspUart::new_with_rx_visibility_min` permits a read cutoff at the
+earliest time the first reply byte can become readable in RX FIFO,
+rather than at the earliest start bit. The caller must independently
+justify a lower bound from the first reply start bit to FIFO visibility
+(including receiver sampling, synchronization, timestamp uncertainty,
+and any early/error publication in the supported envelope). The default
+constructor supplies zero, preserving the original wire-start cutoff.
+A nonzero argument is checked against eight minimum master bit periods
+as a sanity limit, not a proof of hardware behavior.
+
+References: [ESP32-S3 TRM](https://documentation.espressif.com/esp32-s3_technical_reference_manual_en.pdf)
+sections 26.3, 26.4.2 and 26.4.3 describe the receiver, FIFO and baud
+generator. [esp-hal 1.1.1 UART source](https://docs.espressif.com/projects/rust/esp-hal/1.1.1/esp32s3/src/esp_hal/uart/mod.rs.html)
+describes reading available bytes from the RX FIFO. Neither establishes
+the specific 64 us lower bound used in the example. This is a new,
+explicit experimental hardware hypothesis, including the absence of an
+early readable partial byte. Arbitrary malformed waveforms and
+unqualified error timing remain outside the supported envelope.
+The adapter still rejects reported RX errors, missed windows and
+overlong snapshots; the model cannot detect a violated physical bound
+merely from a correct set of bytes. No production guarantee.
+
+The new term affects only read requests; it does not depend on observed
+echo values or lengths. The 8-bit reset turnaround, exact echo,
+conservative TxDone + delivery, snapshot duration, full bus guard,
+CRC/IFCNT, no-retry and reset semantics are unchanged.
+
+
+## TMC-19B-R1 — full transaction transcript
+
+Phase B failed a narrow echo capture window at 115200 despite successful
+ordinary traffic. The new opt-in `EspUart::new_with_transcript` pairs
+with `Echo::Transcript` and the same Timing in Bus::new.
+It does not rely on the B lower bound on FIFO visibility. The default
+constructor, lower rates and independent echo classification are unchanged.
+
+The experimental policy retains the full ordered RX stream of a fresh
+request, uses hardware TxDone with the unchanged conservative guard,
+and polls the independent GPIO edge latch for the original continuous
+idle interval. Every byte is retained through the final delivery boundary
+rather than draining a tail silently. Completion requires a final empty
+FIFO snapshot after that boundary. The core requires exact total length
+and request prefix; replies still require correct structure and CRC.
+IFCNT/readback confirmation and uncertain-write recovery are unchanged.
+
+This is NOT independent echo/reply separation. It assumes an intact
+request on the wire, one master, no unsolicited traffic and ordered
+lossless RX or explicit error reporting. Compensating corruption can
+form a valid transcript and is not ruled out. Physical timing, RX error
+handling and continuous idle evidence remain independent qualification
+obligations; production qualification is BLOCKED. The GPIO17 monitor
+is still required. No change to wiring or motion firmware.

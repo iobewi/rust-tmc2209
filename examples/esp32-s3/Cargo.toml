@@ -5,6 +5,19 @@ edition = "2021"
 publish = false
 default-run = "tmc2209-s3-probe"
 
+[features]
+# Inhibited UART benchmark, selectable at build time only.
+uart-bench = []
+uart-57600 = ["uart-bench"]
+uart-115200 = ["uart-bench"]
+uart-230400 = ["uart-bench"]
+uart-460800 = ["uart-bench"]
+# Explicit production-candidate qualification modes, still experimental.
+uart-production = ["uart-230400"]
+uart-production-soak = ["uart-production"]
+uart-production-recovery = ["uart-production"]
+uart-production-motion = ["uart-production"]
+
 [dependencies]
 rust-tmc2209 = { path = "../..", features = ["esp32s3"] }
 esp-hal = { version = "=1.1.1", features = ["esp32s3", "unstable"] }

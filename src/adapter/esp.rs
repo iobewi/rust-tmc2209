@@ -10,8 +10,11 @@ use esp_hal::{
     Blocking,
 };
 
-use super::echo_capture::{snapshot_valid, Capture, Plan};
-use crate::transport::{EchoEvent, Progress, Tick, Timing, Uart};
+use super::{
+    echo_capture::{snapshot_valid, Capture, Plan},
+    request::{visibility_valid, Request},
+};
+use crate::transport::{EchoEvent, Progress, Tick, Timing, TranscriptEvent, Uart};
 
 /// All values are microseconds. The adapter has no qualified default bounds.
 /// The application must establish these bounds for its exact hardware,
@@ -40,6 +43,21 @@ pub enum EspError {
     StaleTxDone,
     PartialTx,
     IdleUnproven,
+    InvalidRequest,
+    TranscriptOverflow,
+    EchoWindowMissed {
+        tx_len: usize,
+        now: Tick,
+        cutoff: Tick,
+        end: Option<Tick>,
+    },
+    EchoSnapshotInvalid {
+        tx_len: usize,
+        before: Tick,
+        after: Tick,
+        cutoff: Tick,
+        snapshot: Tick,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -65,6 +83,9 @@ pub struct EspUart<'d> {
     uart: HalUart<'d, Blocking>,
     monitor: Flex<'d>,
     bounds: Bounds,
+    rx_visibility_min: Tick,
+    transcript: bool,
+    transcript_len: usize,
     phase: Phase,
     active_tx: bool,
     end: Option<Tick>,
@@ -73,6 +94,8 @@ pub struct EspUart<'d> {
     echo_len: usize,
     echo_pos: usize,
     capture: Capture,
+    capture_error: Option<EspError>,
+    tx_len: usize,
     idle_interval: Option<(Tick, Tick)>,
     idle_armed: bool,
 }
@@ -86,6 +109,22 @@ impl<'d> EspUart<'d> {
         monitor: Input<'d>,
         bounds: Bounds,
     ) -> Result<Self, EspError> {
+        Self::new_with_rx_visibility_min(uart, monitor, bounds, 0)
+    }
+
+    /// Opt in to an independently established lower bound (microseconds)
+    /// from a reply start bit to its first byte becoming readable in RX FIFO.
+    /// The receiver must expose no reply data before this bound, including
+    /// any early/error publication in the supported envelope. It is not a
+    /// wire turnaround assumption and must not be inferred from byte count.
+    /// Zero retains the original wire-start cutoff. Nonzero is experimental
+    /// until qualified for the exact UART hardware, framing and clock.
+    pub fn new_with_rx_visibility_min(
+        uart: HalUart<'d, Blocking>,
+        monitor: Input<'d>,
+        bounds: Bounds,
+        rx_visibility_min: Tick,
+    ) -> Result<Self, EspError> {
         if bounds.master_bit_min == 0
             || bounds.slave_bit_min == 0
             || bounds.master_bit_min > bounds.timing.bit
@@ -95,6 +134,7 @@ impl<'d> EspUart<'d> {
             || bounds.gpio_guard == 0
             || bounds.timing.delivery == 0
             || bounds.timing.recovery_window().is_none()
+            || !visibility_valid(bounds.master_bit_min, rx_visibility_min)
         {
             return Err(EspError::Bounds);
         }
@@ -102,6 +142,9 @@ impl<'d> EspUart<'d> {
             uart,
             monitor: monitor.into_flex(),
             bounds,
+            rx_visibility_min,
+            transcript: false,
+            transcript_len: 0,
             phase: Phase::Quiet,
             active_tx: false,
             end: None,
@@ -110,9 +153,23 @@ impl<'d> EspUart<'d> {
             echo_len: 0,
             echo_pos: 0,
             capture: Capture::Collecting,
+            capture_error: None,
+            tx_len: 0,
             idle_interval: None,
             idle_armed: false,
         })
+    }
+
+    /// Experimental complete raw RX transcript, without a narrow echo
+    /// snapshot. Use only with Echo::Transcript and the same Timing.
+    pub fn new_with_transcript(
+        uart: HalUart<'d, Blocking>,
+        monitor: Input<'d>,
+        bounds: Bounds,
+    ) -> Result<Self, EspError> {
+        let mut adapter = Self::new(uart, monitor, bounds)?;
+        adapter.transcript = true;
+        Ok(adapter)
     }
 
     pub const fn timing(&self) -> Timing {
@@ -177,6 +234,12 @@ impl<'d> EspUart<'d> {
             Plan::Wait => return Ok(()),
             Plan::Missed => {
                 self.capture = Capture::Unavailable;
+                self.capture_error = Some(EspError::EchoWindowMissed {
+                    tx_len: self.tx_len,
+                    now: before,
+                    cutoff: self.cutoff,
+                    end: self.end,
+                });
                 return Ok(());
             }
             Plan::Collect | Plan::Finalize => {}
@@ -192,27 +255,17 @@ impl<'d> EspUart<'d> {
         self.echo_len += count;
         if !snapshot_valid(before, after, self.cutoff, self.bounds.snapshot) {
             self.capture = Capture::Unavailable;
+            self.capture_error = Some(EspError::EchoSnapshotInvalid {
+                tx_len: self.tx_len,
+                before,
+                after,
+                cutoff: self.cutoff,
+                snapshot: self.bounds.snapshot,
+            });
         } else if plan == Plan::Finalize {
             self.capture = Capture::Complete;
         }
         Ok(())
-    }
-
-    fn earliest_reply(&self, start: Tick, len: usize) -> Result<Tick, EspError> {
-        // Supported profile: one master, no unsolicited traffic, four-byte
-        // read or eight-byte write. Minimum turnaround is eight slave bits.
-        let bits = if len == 4 { 40 } else { 80 };
-        let request = self
-            .bounds
-            .master_bit_min
-            .checked_mul(bits)
-            .ok_or(EspError::Clock)?;
-        let turnaround = self
-            .bounds
-            .slave_bit_min
-            .checked_mul(8)
-            .ok_or(EspError::Clock)?;
-        Self::add(Self::add(start, request)?, turnaround)
     }
 
     fn reset_idle(&mut self) {
@@ -257,15 +310,19 @@ impl Uart for EspUart<'_> {
         self.end = None;
         self.echo_len = 0;
         self.echo_pos = 0;
+        self.transcript_len = 0;
         self.capture = Capture::Collecting;
+        self.capture_error = None;
+        self.tx_len = 0;
         self.phase = Phase::Armed;
         Ok(())
     }
 
     fn try_write(&mut self, bytes: &[u8]) -> Result<usize, Self::Error> {
-        if self.phase != Phase::Armed || !matches!(bytes.len(), 4 | 8) {
+        if self.phase != Phase::Armed {
             return Err(EspError::State);
         }
+        let request = Request::parse(bytes).ok_or(EspError::InvalidRequest)?;
         if !self.uart.write_ready() {
             return Ok(0);
         }
@@ -274,7 +331,18 @@ impl Uart for EspUart<'_> {
             self.phase = Phase::Failed;
             return Err(EspError::StaleTxDone);
         }
-        self.cutoff = self.earliest_reply(Self::clock(), bytes.len())?;
+        if !self.transcript {
+            self.cutoff = request
+                .cutoff(
+                    Self::clock(),
+                    self.bounds.timing,
+                    self.bounds.master_bit_min,
+                    self.bounds.slave_bit_min,
+                    self.rx_visibility_min,
+                )
+                .ok_or(EspError::Clock)?;
+        }
+        self.tx_len = bytes.len();
         // Mark potential effects before invoking the HAL.
         self.active_tx = true;
         self.phase = Phase::Sending;
@@ -296,6 +364,12 @@ impl Uart for EspUart<'_> {
             return Err(EspError::State);
         }
         let result = self.poll_end()?;
+        if self.transcript {
+            if matches!(result, Progress::Complete(_)) {
+                self.phase = Phase::Reading;
+            }
+            return Ok(result);
+        }
         self.poll_capture()?;
         if matches!(result, Progress::Complete(_)) && self.capture != Capture::Collecting {
             self.phase = Phase::Echo;
@@ -314,6 +388,9 @@ impl Uart for EspUart<'_> {
         }
         if self.capture != Capture::Complete {
             self.phase = Phase::Failed;
+            if let Some(error) = self.capture_error.take() {
+                return Err(error);
+            }
             return Ok(EchoEvent::Unavailable);
         }
         if self.echo_pos < self.echo_len {
@@ -331,8 +408,51 @@ impl Uart for EspUart<'_> {
         Ok(EchoEvent::End)
     }
 
+    fn try_transcript(
+        &mut self,
+        from: Tick,
+        idle_through: Tick,
+        delivery_through: Tick,
+        bytes: &mut [u8],
+    ) -> Result<TranscriptEvent, Self::Error> {
+        if !self.transcript {
+            return Ok(TranscriptEvent::Unavailable);
+        }
+        if self.phase != Phase::Reading
+            || self.active_tx
+            || from > idle_through
+            || idle_through > delivery_through
+            || bytes.len() != 13
+        {
+            return Err(EspError::State);
+        }
+        // Arm the independent edge latch before the idle interval. Rearm
+        // during the response only; activity in the idle interval fails.
+        let idle = self.try_idle(from, idle_through)?;
+        let reached = Self::clock() >= delivery_through;
+        let count = self
+            .uart
+            .read_buffered(&mut bytes[self.transcript_len..])
+            .map_err(EspError::Rx)?;
+        self.transcript_len += count;
+        if self.transcript_len >= bytes.len() {
+            self.phase = Phase::Failed;
+            return Err(EspError::TranscriptOverflow);
+        }
+        if count != 0 || !reached || idle != Progress::Complete(()) {
+            return Ok(TranscriptEvent::Pending);
+        }
+        // Empty observation after the absolute delivery boundary, with
+        // every preceding byte retained. Do not silently drain a tail.
+        let len = self.transcript_len;
+        self.reset_idle();
+        self.transcript_len = 0;
+        self.phase = Phase::Quiet;
+        Ok(TranscriptEvent::Complete(len))
+    }
+
     fn try_read(&mut self, bytes: &mut [u8]) -> Result<usize, Self::Error> {
-        if self.phase != Phase::Reading {
+        if self.phase != Phase::Reading || self.transcript {
             return Err(EspError::State);
         }
         let len = bytes.len().min(128);
@@ -348,7 +468,17 @@ impl Uart for EspUart<'_> {
             self.reset_idle();
             self.phase = Phase::Cancelled;
         }
-        self.poll_end()
+        let result = self.poll_end()?;
+        if self.transcript && matches!(result, Progress::Complete(_)) {
+            // A transcript error may be detected only after its entire
+            // original guard has elapsed. Start a fresh conservative
+            // recovery interval, never claim retrospective idle coverage.
+            // poll_end has established that no queued TX remains.
+            let end = Self::clock();
+            self.end = Some(end);
+            return Ok(Progress::Complete(end));
+        }
+        Ok(result)
     }
 
     fn try_idle(&mut self, from: Tick, through: Tick) -> Result<Progress<()>, Self::Error> {
@@ -377,7 +507,10 @@ impl Uart for EspUart<'_> {
     }
 
     fn try_drain(&mut self, through: Tick) -> Result<Progress<()>, Self::Error> {
-        if !matches!(self.phase, Phase::Reading | Phase::Cancelled) || self.active_tx {
+        if !matches!(self.phase, Phase::Reading | Phase::Cancelled)
+            || self.active_tx
+            || (self.transcript && self.phase != Phase::Cancelled)
+        {
             return Err(EspError::State);
         }
         // Establish the absolute delivery boundary before the final FIFO
@@ -395,6 +528,8 @@ impl Uart for EspUart<'_> {
         self.echo_len = 0;
         self.echo_pos = 0;
         self.capture = Capture::Collecting;
+        self.capture_error = None;
+        self.tx_len = 0;
         self.phase = Phase::Quiet;
         Ok(Progress::Complete(()))
     }

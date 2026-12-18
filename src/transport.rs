@@ -61,6 +61,14 @@ pub enum EchoEvent {
     Unavailable,
 }
 
+/// Poll result for an unclassified, complete RX transcript.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TranscriptEvent {
+    Pending,
+    Complete(usize),
+    Unavailable,
+}
+
 /// Adapter contract.
 ///
 /// All methods, including now(), are bounded and nonblocking. Errors such
@@ -104,6 +112,22 @@ pub trait Uart {
     fn try_echo(&mut self) -> Result<EchoEvent, Self::Error> {
         Ok(EchoEvent::Unavailable)
     }
+    /// Opt-in alternative to independently classified echo. Starting after TX
+    /// completion, collect every RX byte of the armed epoch in order, without
+    /// discarding or classifying any byte. Poll with the same buffer and bounds.
+    /// Complete proves continuous idle over [from, idle_through] and that all
+    /// RX data through delivery_through has been captured, with no pending RX.
+    /// Overflow, framing errors, missing evidence and unsupported modes must
+    /// fail; the adapter must not silently truncate the transcript.
+    fn try_transcript(
+        &mut self,
+        _from: Tick,
+        _idle_through: Tick,
+        _delivery_through: Tick,
+        _bytes: &mut [u8],
+    ) -> Result<TranscriptEvent, Self::Error> {
+        Ok(TranscriptEvent::Unavailable)
+    }
     fn try_tx_complete(&mut self) -> Result<Progress<Tick>, Self::Error>;
     fn try_cancel(&mut self) -> Result<Progress<Tick>, Self::Error>;
     fn try_drain(&mut self, through: Tick) -> Result<Progress<()>, Self::Error>;
@@ -115,6 +139,10 @@ pub trait Uart {
 pub enum Echo {
     Absent,
     Present,
+    /// Experimental full transcript under exclusive-master, intact-request,
+    /// ordered RX and no unsolicited traffic assumptions. Not independent
+    /// echo classification; compensating corruption is not excluded.
+    Transcript,
 }
 
 /// Failure requires caller-controlled recovery. Partial side effects are
@@ -132,6 +160,8 @@ pub enum Error<E> {
     EchoTruncated,
     EchoExtra(u8),
     EchoBoundaryUnavailable,
+    TranscriptUnavailable,
+    TranscriptLength { expected: usize, received: usize },
 }
 
 /// Per-operation deadline and finite poll budget. A budget also bounds
@@ -272,6 +302,9 @@ impl<U: Uart> Transport<U> {
         if policy == Echo::Absent {
             return Ok(());
         }
+        if policy != Echo::Present {
+            return Err(Error::TranscriptUnavailable);
+        }
         let mut guard = Guard::new(&mut self.uart, limit);
         let mut remaining = expected;
         loop {
@@ -294,6 +327,61 @@ impl<U: Uart> Transport<U> {
                         });
                     }
                     remaining = tail;
+                }
+            }
+        }
+    }
+
+    /// Collect a complete transcript, including the idle and delivery guard.
+    /// Verify its exact length and echo prefix before exposing response bytes.
+    pub fn transcript(
+        &mut self,
+        request: &[u8],
+        reply: &mut [u8],
+        from: Tick,
+        idle_through: Tick,
+        delivery_through: Tick,
+        limit: Limit,
+    ) -> Result<(), Error<U::Error>> {
+        if from > idle_through || idle_through > delivery_through {
+            return Err(Error::InvalidInterval);
+        }
+        let expected = request
+            .len()
+            .checked_add(reply.len())
+            .filter(|&n| n <= 12)
+            .ok_or(Error::InvalidCount)?;
+        let mut bytes = [0; 13];
+        let mut guard = Guard::new(&mut self.uart, limit);
+        loop {
+            guard.before(&mut self.uart)?;
+            let result = self
+                .uart
+                .try_transcript(from, idle_through, delivery_through, &mut bytes);
+            let now = guard.observe(&mut self.uart)?;
+            match result.map_err(Error::Adapter)? {
+                TranscriptEvent::Pending => {}
+                TranscriptEvent::Unavailable => return Err(Error::TranscriptUnavailable),
+                TranscriptEvent::Complete(received) => {
+                    if now < delivery_through {
+                        return Err(Error::InvalidTimestamp);
+                    }
+                    if received > bytes.len() {
+                        return Err(Error::InvalidCount);
+                    }
+                    if received != expected {
+                        return Err(Error::TranscriptLength { expected, received });
+                    }
+                    for (&wanted, &received) in request.iter().zip(&bytes[..request.len()]) {
+                        if received != wanted {
+                            return Err(Error::EchoMismatch {
+                                expected: wanted,
+                                received,
+                            });
+                        }
+                    }
+                    reply.copy_from_slice(&bytes[request.len()..expected]);
+                    return Ok(());
                 }
             }
         }

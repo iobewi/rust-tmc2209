@@ -798,7 +798,35 @@ impl<U: Uart> Bus<U> {
             .transport
             .tx_complete(limit)
             .map_err(Self::transport_error)?;
-        let (_, delivery, _) = self.windows(end)?;
+        let (wire, delivery, recovery) = self.windows(end)?;
+        if self.echo == Echo::Transcript {
+            let idle_end = recovery
+                .checked_sub(self.timing.delivery)
+                .ok_or(BusError::Timing)?;
+            let limit = session.limit(session.budget.deadline)?;
+            let mut response = [0; 8];
+            let reply = if expected.is_some() {
+                &mut response[..]
+            } else {
+                &mut response[..0]
+            };
+            self.transport
+                .transcript(frame, reply, wire, idle_end, recovery, limit)
+                .map_err(Self::transport_error)?;
+            if let Some(register) = expected {
+                let mut decoder = Decoder::new(register);
+                let mut value = None;
+                for byte in response {
+                    match decoder.push(byte) {
+                        Event::Pending => {}
+                        Event::Rejected(error) => return Err(BusError::Decode(error)),
+                        Event::Reply(reply) => value = Some(reply.value),
+                    }
+                }
+                return value.map(Some).ok_or(BusError::UnexpectedReply);
+            }
+            return Ok(None);
+        }
         let limit = session.limit(delivery)?;
         self.transport
             .verify_echo(self.echo, frame, limit)
@@ -1123,6 +1151,8 @@ mod verified_tests {
         reset_earlier_on_node1: bool,
         tx_fault: Option<bool>,
         diagnostic_fault: Option<(u8, bool)>,
+        last_request: Vec<u8>,
+        transcript_fault: Option<(u8, u8)>,
     }
 
     impl Default for Model {
@@ -1147,6 +1177,8 @@ mod verified_tests {
                 reset_earlier_on_node1: false,
                 tx_fault: None,
                 diagnostic_fault: None,
+                last_request: Vec::new(),
+                transcript_fault: None,
             }
         }
     }
@@ -1170,6 +1202,7 @@ mod verified_tests {
                 }
                 self.target_seen = true;
             }
+            self.last_request = bytes.to_vec();
             let node = usize::from(bytes[1]);
             let register = bytes[2] & 0x7f;
             let index = usize::from(register);
@@ -1243,6 +1276,43 @@ mod verified_tests {
             Ok(1)
         }
 
+        fn try_transcript(
+            &mut self,
+            from: Tick,
+            idle_through: Tick,
+            delivery_through: Tick,
+            bytes: &mut [u8],
+        ) -> Result<crate::transport::TranscriptEvent, Self::Error> {
+            assert_eq!(from, self.end + 214);
+            assert_eq!(idle_through, self.end + 290);
+            assert_eq!(delivery_through, self.end + 295);
+            self.time = delivery_through;
+            let mut raw = self.last_request.clone();
+            if raw.len() == 4 {
+                raw.extend_from_slice(&self.rx);
+            }
+            if let Some((register, fault)) = self.transcript_fault {
+                if self.last_request[2] == register {
+                    match fault {
+                        0 => {
+                            raw.remove(0);
+                        }
+                        1 => raw.push(0xaa),
+                        2 => raw[0] ^= 1,
+                        3 => {
+                            let last = raw.len() - 1;
+                            raw[last] ^= 1;
+                        }
+                        4 => return Err(()),
+                        _ => unreachable!(),
+                    }
+                }
+            }
+            bytes[..raw.len()].copy_from_slice(&raw);
+            self.offset = 8;
+            Ok(crate::transport::TranscriptEvent::Complete(raw.len()))
+        }
+
         fn try_tx_complete(&mut self) -> Result<Progress<Tick>, Self::Error> {
             Ok(Progress::Complete(self.end))
         }
@@ -1284,6 +1354,65 @@ mod verified_tests {
             Echo::Absent,
         )
         .unwrap()
+    }
+
+    #[test]
+    fn transcript_initializes_and_verifies_typed_write() {
+        let mut bus = make(Model::default());
+        bus.echo = Echo::Transcript;
+        let address = Address::new(0).unwrap();
+        bus.initialize(budget()).unwrap();
+        bus.write(address, Gconf::from_write(0x101).unwrap(), budget())
+            .unwrap();
+        assert_eq!(bus.read::<Gconf>(address, budget()).unwrap().raw(), 0x101);
+        assert_eq!(bus.state(), State::Ready);
+        let model = bus.transport.into_inner();
+        assert_eq!(model.counter[0], 4);
+        assert_eq!(model.counter[1], 3);
+    }
+
+    #[test]
+    fn transcript_rejects_malformed_reads_and_requires_recovery() {
+        for fault in 0..5 {
+            let mut bus = make(Model {
+                transcript_fault: Some((0x06, fault)),
+                ..Model::default()
+            });
+            bus.echo = Echo::Transcript;
+            bus.initialize(budget()).unwrap();
+            let address = Address::new(0).unwrap();
+            assert!(bus.read::<Ioin>(address, budget()).is_err());
+            assert_eq!(bus.state(), State::Recovering);
+            assert!(bus.read::<Ioin>(address, budget()).is_err());
+            bus.recover(budget()).unwrap();
+            assert_eq!(bus.state(), State::Uninitialized);
+        }
+    }
+
+    #[test]
+    fn transcript_write_failure_is_uncertain_and_never_replayed() {
+        for fault in [0, 1, 2, 4] {
+            let mut bus = make(Model {
+                transcript_fault: Some((0x80, fault)),
+                ..Model::default()
+            });
+            bus.echo = Echo::Transcript;
+            bus.initialize(budget()).unwrap();
+            let address = Address::new(0).unwrap();
+            let value = Gconf::from_write(0x101).unwrap();
+            assert!(matches!(
+                bus.write(address, value, budget()),
+                Err(BusError::UncertainWrite(_))
+            ));
+            assert_eq!(bus.state(), State::Recovering);
+            assert_eq!(bus.shadow(address, 0).unwrap().accepted, None);
+            assert!(bus.write(address, value, budget()).is_err());
+            let model = bus.transport.into_inner();
+            assert_eq!(
+                model.frames.iter().filter(|frame| frame.1 == 0x80).count(),
+                1
+            );
+        }
     }
 
     #[test]
