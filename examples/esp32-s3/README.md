@@ -283,3 +283,15 @@ Capture 24 post-confirmation IMU samples per short step, 512 during each
 long hold; export compact RMS/peak-to-peak summaries and timestamps only
 after inhibition. UART writes are not sampled. See [TMC-18](../../qualification/TMC-18.md)
 for independent qualification, supervision and stop limitations.
+
+### TMC-18D — Signed reversal without rotor release
+
+`REVERSE <nonce> <0|1>` exercises 21 verified writes (0..+10..0..-10..0
+rpm, steps of 2 rpm). Same profile and scheduler as RAMP; long 2 s
+holds at +10, middle zero, -10 and final zero. STEP/DIR stay low;
+VACTUAL sign commands direction. The selected driver stays enabled
+until the final zero hold, the other stays inhibited. IMU summaries
+and five live diagnostic observations are exported only after
+inhibition; no samples during writes. No real-time stop or mechanical
+position guarantee. Explicit local authorization and independent cutoff
+required for each trial. See [TMC-18](../../qualification/TMC-18.md).

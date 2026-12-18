@@ -821,3 +821,79 @@ fn tmc18_ramp_command_is_strict_and_consumes_nonce() {
         Ok(GatePoll::Pending)
     );
 }
+
+#[test]
+fn tmc18_reverse_plan_crosses_zero_with_fixed_holds_and_signed_words() {
+    use rust_tmc2209::registers::Vactual;
+    use vibration_plan::{reverse_step, REVERSE_RPM};
+
+    assert_eq!(
+        REVERSE_RPM,
+        [0, 2, 4, 6, 8, 10, 8, 6, 4, 2, 0, -2, -4, -6, -8, -10, -8, -6, -4, -2, 0]
+    );
+    let mut total_us = 0;
+    for (index, rpm) in REVERSE_RPM.into_iter().enumerate() {
+        let (dwell, samples) = reverse_step(index).unwrap();
+        assert_eq!(
+            (dwell, samples),
+            if matches!(index, 5 | 10 | 15 | 20) {
+                (2_000_000, 512)
+            } else {
+                (200_000, 24)
+            }
+        );
+        total_us += dwell;
+        if index != 0 {
+            assert_eq!((rpm - REVERSE_RPM[index - 1]).abs(), 2);
+        }
+        let magnitude = (rpm.abs() * 3200 * 16_777_216 + 360_000_000) / 720_000_000;
+        let expected = (magnitude * rpm.signum()) as i32;
+        let code = velocity(16, 1000 * rpm).unwrap().code();
+        assert_eq!(code, expected);
+        let word = Vactual::from_write(0).unwrap().with_velocity(code).unwrap();
+        assert_eq!(word.raw(), (expected as u32) & 0x00ff_ffff);
+    }
+    assert_eq!(total_us, 11_400_000);
+    assert!(reverse_step(21).is_none());
+    assert!(reverse_step(usize::MAX).is_none());
+}
+
+#[test]
+fn tmc18_reverse_command_is_strict_and_consumes_nonce() {
+    let nonce = 0x12ab34cd;
+    assert_eq!(
+        parse_command(b"REVERSE 12ab34cd 0", nonce),
+        Some(Command::Reverse { node: 0 })
+    );
+    assert_eq!(
+        parse_command(b"REVERSE 12ab34cd 1", nonce),
+        Some(Command::Reverse { node: 1 })
+    );
+    for invalid in [
+        b"REVERSE 12ab34ce 0".as_slice(),
+        b"REVERSE 12ab34cd 2",
+        b"REVERSE 12ab34cd +0",
+        b"REVERSE 12ab34cd -1",
+        b"REVERSE 12ab34cd 0 -10",
+        b"REVERSE 12ab34cd",
+    ] {
+        assert_eq!(parse_command(invalid, nonce), None);
+    }
+    let mut gate = CommandGate::new(nonce);
+    let mut bytes = b"REVERSE 12ab34cd 0\nX".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::TrailingInput)
+    );
+    let mut gate = CommandGate::new(nonce);
+    let mut bytes = b"REVERSE 12ab34cd 0\n".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::Ready(Command::Reverse { node: 0 }))
+    );
+    let mut bytes = b"REVERSE 12ab34cd 0\n".iter().copied();
+    assert_eq!(
+        gate.poll(|| Ok::<_, ()>(bytes.next())),
+        Ok(GatePoll::Pending)
+    );
+}

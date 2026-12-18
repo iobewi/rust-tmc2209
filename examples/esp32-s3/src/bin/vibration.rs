@@ -37,7 +37,7 @@ use session_trace::{crc32_update, Trace, TraceBuffer, TraceEvent, BLOCK_FRAMES};
 use vibration_plan::{
     AcousticProfile, Command, CommandGate, CompareOrder, GatePoll, OperatingPoint, SessionMode,
     Window, ACOUSTIC_POINT, COMPARE_COUNT, DYNAMIC_RPM, DYNAMIC_WRITE_BUDGET_US, RAMP_HOLD_US,
-    RAMP_PERIOD_US, RAMP_RPM, SAMPLE_COUNT, SESSION_HIGH_US, SESSION_PULSES,
+    RAMP_PERIOD_US, RAMP_RPM, REVERSE_RPM, SAMPLE_COUNT, SESSION_HIGH_US, SESSION_PULSES,
     SESSION_RELEASE_SAMPLE, SESSION_SWITCH_SAMPLE,
 };
 
@@ -1149,7 +1149,13 @@ impl Bench<'_> {
         completed
     }
 
-    fn ramp(&mut self, node: usize) -> bool {
+    fn ramp<const N: usize>(
+        &mut self,
+        node: usize,
+        label: &str,
+        speeds: [i64; N],
+        step: impl Fn(usize) -> Option<(u64, u32)>,
+    ) -> bool {
         self.pins.inhibit();
         if let Err(error) = check_abort(&mut self.console) {
             return finish_capture(1, Err(error));
@@ -1166,7 +1172,7 @@ impl Bench<'_> {
         let before = must("ramp IFCNT", self.bus.read::<Ifcnt>(address, budget())).count();
         let peer_before = must("ramp peer IFCNT", self.bus.read::<Ifcnt>(peer, budget())).count();
         let codes =
-            RAMP_RPM.map(|rpm| must("ramp speed", vibration_plan::velocity(16, rpm * 1000)).code());
+            speeds.map(|rpm| must("ramp speed", vibration_plan::velocity(16, rpm * 1000)).code());
         let words = codes.map(|code| {
             must(
                 "ramp word",
@@ -1174,14 +1180,16 @@ impl Bench<'_> {
             )
         });
         let zero = words[0];
-        let mut records: [Option<RampRecord>; RAMP_RPM.len()] = core::array::from_fn(|_| None);
-        let mut observations = [(0u32, 0u32); 3];
+        let mut records: [Option<RampRecord>; N] = core::array::from_fn(|_| None);
+        let mut observations = [(0u32, 0u32); 5];
+        let mut observation_count = 1;
         let mut confirmed = 0u32;
         let mut end_us = 0;
         info!(
-            "RAMP_BEGIN node={} writes={} period_us={} hold_us={}",
+            "{}_BEGIN node={} writes={} period_us={} hold_us={}",
+            label,
             node,
-            RAMP_RPM.len(),
+            N,
             RAMP_PERIOD_US,
             RAMP_HOLD_US
         );
@@ -1193,7 +1201,7 @@ impl Bench<'_> {
             let mut next_start = None;
             for (index, (record, word)) in records.iter_mut().zip(words).enumerate() {
                 let (dwell_us, count) =
-                    vibration_plan::ramp_step(index).ok_or(MotionError::Schedule)?;
+                    step(index).ok_or(MotionError::Schedule)?;
                 check_abort(&mut self.console)?;
                 let start_us = now_us();
                 if let Some(target) = next_start {
@@ -1216,10 +1224,12 @@ impl Bench<'_> {
                     return Err(MotionError::Clock.into());
                 }
                 *record = Some(RampRecord::new(start_us, confirmed_us, capture)?);
-                if index == 15 {
-                    observations[1] = ramp_observe(&mut self.bus, &mut self.console, address)?;
-                } else if index == RAMP_RPM.len() - 1 {
-                    observations[2] = ramp_observe(&mut self.bus, &mut self.console, address)?;
+                if dwell_us == RAMP_HOLD_US {
+                    let slot = observations
+                        .get_mut(observation_count)
+                        .ok_or(MotionError::Schedule)?;
+                    *slot = ramp_observe(&mut self.bus, &mut self.console, address)?;
+                    observation_count += 1;
                 }
                 let target = start_us.checked_add(dwell_us).ok_or(MotionError::Clock)?;
                 ramp_wait(&mut self.console, target)?;
@@ -1255,8 +1265,8 @@ impl Bench<'_> {
                 );
                 confirmed += 1;
                 info!(
-                    "RAMP_CLEANUP node={} code=0 confirmed; drivers inhibited",
-                    node
+                    "{}_CLEANUP node={} code=0 confirmed; drivers inhibited",
+                    label, node
                 );
                 match error {
                     MotionError::Abort => {
@@ -1273,8 +1283,8 @@ impl Bench<'_> {
         let after = must("ramp IFCNT", self.bus.read::<Ifcnt>(address, budget())).count();
         let peer_after = must("ramp peer IFCNT", self.bus.read::<Ifcnt>(peer, budget())).count();
         info!(
-            "RAMP_IFCNT node={} target={}->{} peer={}->{} confirmed={}",
-            node, before, after, peer_before, peer_after, confirmed
+            "{}_IFCNT node={} target={}->{} peer={}->{} confirmed={}",
+            label, node, before, after, peer_before, peer_after, confirmed
         );
         require(
             "ramp write isolation",
@@ -1282,34 +1292,34 @@ impl Bench<'_> {
         );
         check_nodes(&mut self.bus, self.addresses, 2);
         if completed {
-            require("ramp writes", confirmed == RAMP_RPM.len() as u32);
+            require("ramp writes", confirmed == N as u32);
             for (index, record) in records.into_iter().enumerate() {
                 let record = must("ramp record", record.ok_or(MotionError::SampleTiming));
                 let (_, count) = must(
                     "ramp step",
-                    vibration_plan::ramp_step(index).ok_or(MotionError::Schedule),
+                    step(index).ok_or(MotionError::Schedule),
                 );
-                info!("RAMP_STEP index={} rpm={} code={} start_us={} confirmed_us={} first_us={} duration_us={} samples={} min_gap={} max_gap={}",
-                    index, RAMP_RPM[index], codes[index], record.start_us, record.confirmed_us, record.first_us,
+                info!("{}_STEP index={} rpm={} code={} start_us={} confirmed_us={} first_us={} duration_us={} samples={} min_gap={} max_gap={}",
+                    label, index, speeds[index], codes[index], record.start_us, record.confirmed_us, record.first_us,
                     record.duration_us, count, record.min_gap_us, record.max_gap_us);
                 for (axis, (rms, peak)) in
                     record.rms.into_iter().zip(record.peak_to_peak).enumerate()
                 {
                     info!(
-                        "RAMP_VIB index={} axis={} rms_milli_lsb={} peak_to_peak={}",
-                        index, axis, rms, peak
+                        "{}_VIB index={} axis={} rms_milli_lsb={} peak_to_peak={}",
+                        label, index, axis, rms, peak
                     );
                 }
             }
-            for (index, (ioin, tstep)) in observations.into_iter().enumerate() {
+            for (index, (ioin, tstep)) in observations.into_iter().take(observation_count).enumerate() {
                 info!(
-                    "RAMP_OBS point={} IOIN={:08x} TSTEP={:08x}",
-                    index, ioin, tstep
+                    "{}_OBS point={} IOIN={:08x} TSTEP={:08x}",
+                    label, index, ioin, tstep
                 );
             }
             info!(
-                "RAMP_DONE node={} writes={} final_code=0 end_us={}; drivers inhibited",
-                node, confirmed, end_us
+                "{}_DONE node={} writes={} final_code=0 end_us={}; drivers inhibited",
+                label, node, confirmed, end_us
             );
         }
         completed
@@ -1447,7 +1457,12 @@ fn main() -> ! {
                 let completed = match command {
                     Command::Baseline => bench.baseline(0),
                     Command::Dynamic { node } => bench.dynamic(node),
-                    Command::Ramp { node } => bench.ramp(node),
+                    Command::Ramp { node } => {
+                        bench.ramp(node, "RAMP", RAMP_RPM, vibration_plan::ramp_step)
+                    }
+                    Command::Reverse { node } => {
+                        bench.ramp(node, "REVERSE", REVERSE_RPM, vibration_plan::reverse_step)
+                    }
                     Command::Session { node, mode } => bench.session(node, mode),
                     Command::Sweep => bench.sweep(),
                     Command::Compare { node, order } => bench.compare(node, order),

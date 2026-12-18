@@ -357,9 +357,95 @@ inhibits both drivers.
   comparative short-window vibration, long holds and limitations.
   No modification or merge by qualifier.
 
-## Follow-up (not implemented in phase C)
+### Independent TMC-18C result (2026-12-18)
 
-TMC-18D zero/reversal without release, TMC-18E two-node sequential UART
-update latency. No claim that VACTUAL integrates to an exact position.
+PASS on 11e7d36: 94 tests (including negative compile doctest), Xtensa
+build and verified delivery via IDLab. Five complete ramps (C1-C4/C6),
+31 confirmed writes each; peer IFCNT unchanged. Short cadence 200005..200118
+us, long cadence 2000012..2000109 us, write duration 109470..109600 us.
+C5 STOP and C6 restart without reset passed. Chassis vibration rises
+sharply between 20 and 24 rpm on both motors; no mechanical speed or
+position measurement, no sampling during writes. Physical transport and
+stop latency remain unqualified.
+
+## TMC-18D — Signed reversal through a stationary hold
+
+Same vibration binary, `REVERSE <nonce> <0|1>`. One fixed signed
+sequence (rpm): 0, 2, 4, 6, 8, 10, 8, 6, 4, 2, 0, -2, -4, -6, -8,
+-10, -8, -6, -4, -2, 0. No arbitrary velocity or continuous command.
+21 verified VACTUAL writes, at 1/16 interpolated, 300 mA requested,
+StealthChop2, unchanged GCONF e0 / CHOPCONF 14030053 / PWMCONF c10d0024,
+IRUN 8 / IHOLD 3. STEP and DIR remain low; signed VACTUAL determines
+the commanded direction. VACTUAL=0 selects external STEP input; with STEP
+inhibited, the motor can retain phase current without further steps.
+No change to the driver library or physical connections.
+
+Same scheduler and error paths as C; all 17 short plateaus use 200000 us
+and 24 IMU samples, indices 5, 10, 15, 20 use 2000000 us and 512 samples.
+The central zero hold must complete before any negative write. Total
+nominal write-start-to-end 11400000 us, excluding preparation/initial
+settling. No release or reconfiguration at the reversal. Both drivers
+inhibited after the final zero hold or any abort. Verified writes use
+one bounded transaction each; signed words are encoded in 24-bit two's
+complement. The actual command execution on the wire and the physical
+velocity are not directly measured. No samples during writes; short
+windows and post-confirmation summaries cannot exclude transient shocks.
+No raw samples exported. Diagnostic observations before first write and
+after sampling each of the four long holds (five observations total).
+The usual fail-closed deadline, STOP, no retry and independent cutoff
+restrictions remain applicable.
+
+### TMC-18D independent qualification
+
+- Audit the differential against 11e7d36; only example vibration plan,
+  firmware, host tests, README and this protocol may change. Verify the
+  shared runner preserves C's existing 31-step plan and log schema.
+  Root locked fmt/clippy/tree/debug/release/check/build RISC-V/doc as
+  before. Example cargo +esp fmt/tree --locked/clippy --release --locked
+  --bin vibration -- -D warnings/build --release --locked --bin vibration.
+  Generate verified flashable image with descriptor; deliver only
+  vibration via IDLab, no direct flash. No code change by qualifier.
+- Independent oracle for signed 24-bit words (including negative codes),
+  every plateau and dwell, observation count, sample lengths, timing,
+  bounded storage and error paths. Expected signed codes:
+  0, 149, 298, 447, 597, 746, 597, 447, 298, 149, 0, -149, -298,
+  -447, -597, -746, -597, -447, -298, -149, 0.
+  Nonzero consecutive steps differ by 2 rpm; no direct sign crossing.
+  Check the encoding against the datasheet, not just the printed code.
+- Inhibited startup, invalid nonce/node/extra fields rejected, BASE
+  trailing-input rejection. No rotation without explicit local permission
+  per command. No automatic resend. Raised robot, wheels free, independent
+  cutoff accessible; operator can abort at any time.
+- D1 LEFT, D2 RIGHT: one individually authorized REVERSE each. Check
+  REVERSE_IFCNT target +21 modulo 256, peer unchanged, final diagnostics
+  ENN high; 21 REVERSE_STEP records, 126 REVERSE_VIB, five REVERSE_OBS
+  points 0..4, REVERSE_DONE final_code=0, VIBRATION_FINISHED, fresh nonce.
+  All logs exported after inhibition except BEGIN/configuration.
+  Match each expected signed code, write <=200000 us and cadence
+  (previous actual start + dwell, lateness 0..1000 us). Same IMU gap
+  and duration rules as C; windows do not overlap subsequent writes.
+  IOIN ENN=0, STEP/DIR/SPREAD=0, correct address at each observation;
+  TSTEP saturated at initial/intermediate/final zero and consistent with
+  magnitude at +10 and -10 rpm (around 1405). Do not infer direction from
+  TSTEP. Report observed signed direction separately if operator confirms.
+  Compare +10/-10 and central/final zero IMU windows, no acceptance
+  threshold for mechanical displacement or unobserved transients.
+- D3: authorize LEFT REVERSE and STOP during negative long hold
+  (approximately 8 s after BEGIN; check actual confirmed count in logs).
+  Expect inhibit first, REVERSE_CLEANUP confirmed zero on Ready bus,
+  STOPPED, target delta equal to confirmed writes including cleanup,
+  peer unchanged, no completed trace/REVERSE_DONE/VIBRATION_FINISHED,
+  COMMAND_ABORTED and new nonce. If STOP misses the negative segment,
+  report actual stage and request fresh authorization before another run.
+  No energized fault injection.
+- D4: individually authorized REVERSE after STOP without reset.
+  D5: individually authorized original RAMP for shared-runner regression;
+  validate C's original schema, count and timing. Abort if any fault.
+  No claim of absence of lost steps or measured physical reversal/stop
+  latency. Report software/console/sensor and visual evidence separately.
+
+## Follow-up (not implemented in phase D)
+
+TMC-18E two-node sequential UART update latency. No claim that VACTUAL integrates to an exact position.
 For CNC-like open-loop commanded position prefer STEP/DIR pulses; position
 validity is lost on release/missed steps/reset unless independently verified.
