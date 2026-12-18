@@ -1,5 +1,8 @@
 //! Request classification from the outbound datagram, never from RX bytes.
-use crate::{crc::crc8, transport::{Tick, Timing}};
+use crate::{
+    crc::crc8,
+    transport::{Tick, Timing},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Request {
@@ -30,7 +33,8 @@ impl Request {
         slave_bit_min: Tick,
     ) -> Option<Tick> {
         let window = match self {
-            Self::Read => master_bit_min.checked_mul(40)?
+            Self::Read => master_bit_min
+                .checked_mul(40)?
                 .checked_add(slave_bit_min.checked_mul(8)?)?,
             Self::Write => timing.wire_window()?,
         };

@@ -14,7 +14,9 @@ mod uart_profile;
 
 use echo_capture::{snapshot_valid, Capture, Plan};
 use request::Request;
-use uart_profile::{read_echo_headroom_us, BASELINE, FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US};
+use uart_profile::{
+    read_echo_headroom_us, BASELINE, FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US,
+};
 
 #[test]
 fn request_kind_is_decided_by_valid_outbound_datagram() {
@@ -61,18 +63,31 @@ fn distinct_read_and_write_cutoffs_preserve_reset_bound() {
         let start = 100;
         for (kind, expected) in [(Request::Read, read_window), (Request::Write, write_window)] {
             assert_eq!(
-                kind.cutoff(start, profile.timing, profile.master_bit_min, profile.slave_bit_min),
+                kind.cutoff(
+                    start,
+                    profile.timing,
+                    profile.master_bit_min,
+                    profile.slave_bit_min
+                ),
                 Some(start + expected)
             );
             assert_eq!(
-                kind.cutoff(u64::MAX, profile.timing, profile.master_bit_min, profile.slave_bit_min),
+                kind.cutoff(
+                    u64::MAX,
+                    profile.timing,
+                    profile.master_bit_min,
+                    profile.slave_bit_min
+                ),
                 None
             );
         }
     }
     assert_eq!(Request::Read.cutoff(0, FAST.timing, u64::MAX, 15), None);
     assert_eq!(Request::Read.cutoff(0, FAST.timing, 17, u64::MAX), None);
-    let invalid = transport::Timing { bit: u64::MAX, ..FAST.timing };
+    let invalid = transport::Timing {
+        bit: u64::MAX,
+        ..FAST.timing
+    };
     assert_eq!(Request::Write.cutoff(0, invalid, 17, 15), None);
     assert_eq!(
         read_echo_headroom_us(FAST, FAST_MASTER_BIT_MAX_NS, FAST_OVERHEAD_US),
@@ -95,8 +110,14 @@ fn later_write_snapshot_requires_delivery_and_still_enforces_limits() {
     assert!(!snapshot_valid(1510, 1531, cutoff, 20));
     assert!(!snapshot_valid(1510, 1509, cutoff, 20));
     assert!(!snapshot_valid(cutoff - 20, cutoff, cutoff, 20));
-    assert_eq!(Capture::Complete.plan(1510, Some(1470), 40, cutoff, 20, true), Some(Plan::Wait));
-    assert_eq!(Capture::Unavailable.plan(1510, Some(1470), 40, cutoff, 20, true), Some(Plan::Wait));
+    assert_eq!(
+        Capture::Complete.plan(1510, Some(1470), 40, cutoff, 20, true),
+        Some(Plan::Wait)
+    );
+    assert_eq!(
+        Capture::Unavailable.plan(1510, Some(1470), 40, cutoff, 20, true),
+        Some(Plan::Wait)
+    );
 }
 
 #[test]

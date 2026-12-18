@@ -10,7 +10,10 @@ use esp_hal::{
     Blocking,
 };
 
-use super::{echo_capture::{snapshot_valid, Capture, Plan}, request::Request};
+use super::{
+    echo_capture::{snapshot_valid, Capture, Plan},
+    request::Request,
+};
 use crate::transport::{EchoEvent, Progress, Tick, Timing, Uart};
 
 /// All values are microseconds. The adapter has no qualified default bounds.
@@ -291,12 +294,14 @@ impl Uart for EspUart<'_> {
             self.phase = Phase::Failed;
             return Err(EspError::StaleTxDone);
         }
-        self.cutoff = request.cutoff(
-            Self::clock(),
-            self.bounds.timing,
-            self.bounds.master_bit_min,
-            self.bounds.slave_bit_min,
-        ).ok_or(EspError::Clock)?;
+        self.cutoff = request
+            .cutoff(
+                Self::clock(),
+                self.bounds.timing,
+                self.bounds.master_bit_min,
+                self.bounds.slave_bit_min,
+            )
+            .ok_or(EspError::Clock)?;
         self.tx_len = bytes.len();
         // Mark potential effects before invoking the HAL.
         self.active_tx = true;
