@@ -18,13 +18,16 @@ struct Fake {
     end: Tick,
     armed: bool,
     transcript_count: Option<usize>,
+    clock: std::collections::VecDeque<Tick>,
+    tail: Option<rust_tmc2209::transport::TailEvent>,
+    tail_events: std::collections::VecDeque<rust_tmc2209::transport::TailEvent>,
 }
 
 impl Uart for Fake {
     type Error = &'static str;
 
     fn now(&mut self) -> Tick {
-        self.time
+        self.clock.pop_front().unwrap_or(self.time)
     }
 
     fn arm_rx(&mut self) -> Result<(), Self::Error> {
@@ -112,6 +115,21 @@ impl Uart for Fake {
 
     fn try_cancel(&mut self) -> Result<Progress<Tick>, Self::Error> {
         self.try_tx_complete()
+    }
+
+    fn try_finish_rx(
+        &mut self,
+        _through: Tick,
+    ) -> Result<rust_tmc2209::transport::TailEvent, Self::Error> {
+        self.time += self.step;
+        if self.fault {
+            return Err("framing");
+        }
+        Ok(self
+            .tail_events
+            .pop_front()
+            .or(self.tail)
+            .unwrap_or(rust_tmc2209::transport::TailEvent::Unavailable))
     }
 
     fn try_drain(&mut self, through: Tick) -> Result<Progress<()>, Self::Error> {
@@ -420,4 +438,82 @@ fn transcript_never_accepts_early_unsupported_or_unbounded_completion() {
         t.transcript(&[5; 8], &mut [], 10, 20, 30, limit()),
         Err(Error::Adapter("framing"))
     );
+}
+
+#[test]
+fn tmc21_clock_between_primitives() {
+    let mut transport = Transport::new(Fake {
+        clock: [10, 10, 10, 9, 9, 9].into(),
+        ..Fake::default()
+    });
+    transport.arm_rx(limit()).unwrap();
+    assert_eq!(transport.arm_rx(limit()), Err(Error::ClockRegression));
+}
+
+#[test]
+fn tmc21_clock_within_primitive_and_latched() {
+    let mut transport = Transport::new(Fake {
+        clock: [10, 10, 9, 20, 20, 20].into(),
+        ..Fake::default()
+    });
+    assert_eq!(transport.arm_rx(limit()), Err(Error::ClockRegression));
+    assert_eq!(transport.now(), Err(Error::ClockRegression));
+    assert_eq!(transport.cancel(limit()), Err(Error::ClockRegression));
+}
+
+#[test]
+fn tmc21_clock_equal_max_and_wrap() {
+    let mut transport = Transport::new(Fake {
+        time: Tick::MAX - 1,
+        ..Fake::default()
+    });
+    let edge = Limit {
+        deadline: Tick::MAX,
+        polls: 1,
+    };
+    assert_eq!(transport.arm_rx(edge), Ok(()));
+    assert_eq!(transport.now(), Ok(Tick::MAX - 1));
+    let mut transport = Transport::new(Fake {
+        clock: [Tick::MAX - 1, Tick::MAX, 0].into(),
+        ..Fake::default()
+    });
+    assert_eq!(transport.arm_rx(edge), Err(Error::Deadline));
+    assert_eq!(transport.now(), Err(Error::ClockRegression));
+}
+
+#[test]
+fn tmc21_nominal_boundary_oracles() {
+    use rust_tmc2209::transport::TailEvent;
+    for (event, step, expected) in [
+        (TailEvent::Empty, 20, Ok(())),
+        (TailEvent::Empty, 0, Err(Error::InvalidTimestamp)),
+        (TailEvent::Byte(0xaa), 0, Err(Error::UnexpectedRx(0xaa))),
+        (TailEvent::Unavailable, 0, Err(Error::RxBoundaryUnavailable)),
+        (TailEvent::Pending, 0, Err(Error::PollBudget)),
+        (TailEvent::Pending, 100, Err(Error::Deadline)),
+    ] {
+        let mut transport = Transport::new(Fake {
+            tail: Some(event),
+            step,
+            ..Fake::default()
+        });
+        assert_eq!(transport.finish_rx(20, limit()), expected);
+    }
+}
+
+#[test]
+fn tmc21_delayed_tail_at_delivery_boundary() {
+    use rust_tmc2209::transport::TailEvent;
+    for (last, expected) in [
+        (TailEvent::Empty, Ok(())),
+        (TailEvent::Byte(0x55), Err(Error::UnexpectedRx(0x55))),
+    ] {
+        let mut transport = Transport::new(Fake {
+            tail_events: [TailEvent::Pending, TailEvent::Pending, last].into(),
+            step: 10,
+            ..Fake::default()
+        });
+        assert_eq!(transport.finish_rx(30, limit()), expected);
+        assert_eq!(transport.now(), Ok(30));
+    }
 }

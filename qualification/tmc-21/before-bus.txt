@@ -1,0 +1,35 @@
+   Compiling rust-tmc2209 v0.1.0 (/tmp/tmc21-base)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.05s
+     Running unittests src/lib.rs (target/debug/build/rust-tmc2209/8f3695d8a5a68d26/out/rust_tmc2209-8f3695d8a5a68d26)
+
+running 4 tests
+
+thread 'bus::verified_tests::tmc21_late_cancel' (130) panicked at src/bus.rs:1449:35:
+called `Result::unwrap()` on an `Err` value: Transport(Adapter(()))
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'bus::verified_tests::tmc21_surplus_absent' (131) panicked at src/bus.rs:1409:13:
+assertion failed: bus.read::<Ioin>(Address::new(0).unwrap(), budget()).is_err()
+
+thread 'bus::verified_tests::tmc21_surplus_present' (132) panicked at src/bus.rs:1409:13:
+assertion failed: bus.read::<Ioin>(Address::new(0).unwrap(), budget()).is_err()
+
+thread 'bus::verified_tests::tmc21_surplus_write_uncertain' (133) panicked at src/bus.rs:1424:13:
+assertion failed: matches!(bus.write(address, Gconf::from_write(0x101).unwrap(), budget()),
+    Err(BusError::UncertainWrite(_)))
+test bus::verified_tests::tmc21_surplus_absent ... FAILED
+test bus::verified_tests::tmc21_late_cancel ... FAILED
+test bus::verified_tests::tmc21_surplus_present ... FAILED
+test bus::verified_tests::tmc21_surplus_write_uncertain ... FAILED
+
+failures:
+
+failures:
+    bus::verified_tests::tmc21_late_cancel
+    bus::verified_tests::tmc21_surplus_absent
+    bus::verified_tests::tmc21_surplus_present
+    bus::verified_tests::tmc21_surplus_write_uncertain
+
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 25 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `--lib`
