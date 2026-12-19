@@ -75,3 +75,7 @@ Environment limitation: repository reads/writes available via GitHub connector, 
 Finish C03/C04 implementation and complete the mandate's A01–D05 matrix, preserving all TMC-21 guarantees. Run all prescribed software and ESP target checks. If UART runtime changes justify hardware requalification, propose a separate targeted IDLab campaign: inhibited drivers, 230400 reference, reads/writes and IFCNT, absence of response and recovery, no replay, repeatability after restart. No systematic historical endurance rerun, no rotation and no mandatory logic analyzer.
 
 Keep PR #22 Draft. Independent review and maintainer authorization remain required. Do not merge or start TMC-23.
+
+## TMC-22A — Transaction-oriented source audit
+
+The maintainer clarified that TMC-22 must continue the TMC-19B-R1/TMC-20 transaction refactoring, not reintroduce a narrow timing-based echo separation. See [TMC-22A](TMC-22-A.md) for the exact-source audit, FIFO sizing, HAL/PAC capability inventory, alternatives and proposed bounded transaction state machine. This supersedes the earlier preference for an immediate HAL modification: first use a narrow hardware status/RX layer while retaining HAL configuration and TX where justified. C03/C04 remain open until implementation and qualification; no code or hardware change in A. TMC-22B design and compile feasibility precede implementation.
