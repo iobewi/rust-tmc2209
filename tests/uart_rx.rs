@@ -164,7 +164,10 @@ fn drain_records_faults_and_clears_only_on_empty() {
     let mut model = Model::new(128);
     model.inject();
     let expected = model.faults();
-    assert_eq!(rx::close(&mut model, expected), Err(RxError::UnexpectedData));
+    assert_eq!(
+        rx::close(&mut model, expected),
+        Err(RxError::UnexpectedData)
+    );
     assert_eq!(model.clears, 0);
     assert_eq!(rx::discard(&mut model, expected), Ok(128));
     assert_eq!(model.clears, 0);
@@ -188,6 +191,9 @@ fn new_fault_or_stuck_flag_does_not_close() {
     model.inject();
     model.stuck = true;
     let expected = model.faults();
-    assert_eq!(rx::close(&mut model, expected), Err(RxError::Faults(expected)));
+    assert_eq!(
+        rx::close(&mut model, expected),
+        Err(RxError::Faults(expected))
+    );
     assert_eq!(model.clears, 1);
 }
