@@ -9,8 +9,8 @@ use crate::{
 
 #[path = "qualification_model.rs"]
 mod model;
-use model::{DelayGate, OVERFLOW_BATCHES, OVERFLOW_FRAME};
 pub use model::Histogram;
+use model::{DelayGate, OVERFLOW_BATCHES, OVERFLOW_FRAME};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Observation {
