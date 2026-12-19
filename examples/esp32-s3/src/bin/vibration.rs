@@ -12,7 +12,6 @@ use esp_hal::{
     i2c::master::{Config as I2cConfig, I2c, SoftwareTimeout},
     rng::Rng,
     time::{Duration, Instant, Rate},
-    uart::{Config, Uart},
     Blocking,
 };
 use iobewi_console::{write_record, LineBuf};
@@ -216,13 +215,12 @@ fn wait_us(us: u32) -> Result<(), MotionError> {
     Err(MotionError::PollBudget)
 }
 
-type Console<'d> = Uart<'d, Blocking>;
+type Console<'d> = EspPort<'d>;
 
 // Any RX activity once armed requests abort (send STOP followed by LF).
-// No blocking read; RX fault also aborts. No TX from this HAL handle.
+// Non-consuming bounded status; RX fault also aborts. No TX from this port.
 fn check_abort(console: &mut Console<'_>) -> Result<(), MotionError> {
-    let mut byte = [0];
-    match console.read_buffered(&mut byte) {
+    match console.pending_rx() {
         Ok(0) => Ok(()),
         Ok(_) => Err(MotionError::Abort),
         Err(_) => Err(MotionError::Console),
@@ -240,11 +238,13 @@ fn wait_interruptible(console: &mut Console<'_>, milliseconds: u32) -> Result<()
 fn wait_for_command(console: &mut Console<'_>) -> Result<GatePoll, MotionError> {
     // Drop stale bytes before publishing a new challenge; never accept an
     // old queued command. A continuously flooded console fails closed.
+    // Without an independent RX-wire idle monitor, never clear sticky faults.
+    // A console fault requires explicit reinitialization while inhibited.
     let mut discard = [0; 32];
     let mut drained = false;
     for _ in 0..32 {
         if console
-            .read_buffered(&mut discard)
+            .read_clean_snapshot(&mut discard)
             .map_err(|_| MotionError::Console)?
             == 0
         {
@@ -264,7 +264,7 @@ fn wait_for_command(console: &mut Console<'_>) -> Result<GatePoll, MotionError> 
     for _ in 0..120_000 {
         let outcome = gate.poll(|| {
             let mut byte = [0];
-            match console.read_buffered(&mut byte) {
+            match console.read_clean_snapshot(&mut byte) {
                 Ok(0) => Ok(None),
                 Ok(_) => Ok(Some(byte[0])),
                 Err(_) => Err(MotionError::Console),
@@ -1608,10 +1608,8 @@ fn main() -> ! {
     // Uart::new reconfigures UART0: keep this before normal esp-println output.
     let console = must(
         "console UART0",
-        Uart::new(p.UART0, Config::default().with_baudrate(115_200)),
-    )
-    .with_tx(p.GPIO43)
-    .with_rx(p.GPIO44);
+        EspPort::new(p.UART0, 115_200, p.GPIO43, p.GPIO44),
+    );
     let uart = must(
         "uart",
         EspPort::new(p.UART1, PROFILE.baud, p.GPIO9, p.GPIO8),
@@ -1621,7 +1619,7 @@ fn main() -> ! {
     if PRODUCTION_MOTION {
         info!("PROD_MOTION baud=230400 mode=transcript; experimental");
     }
-    let adapter = must(
+    let mut adapter = must(
         "adapter",
         if PRODUCTION_MOTION {
             EspUart::new_with_transcript(uart, monitor, BOUNDS)
@@ -1629,6 +1627,8 @@ fn main() -> ! {
             EspUart::new(uart, monitor, BOUNDS)
         },
     );
+    let boot_faults = must("RX initialization", adapter.initialize_rx(budget()));
+    info!("BOOT_RX faults={:?}", boot_faults);
     let timing = adapter.timing();
     let addresses = [
         must("left", Address::new(0)),

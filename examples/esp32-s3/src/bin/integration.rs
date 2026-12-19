@@ -154,7 +154,7 @@ fn main() -> ! {
         );
     }
     let monitor = Input::new(p.GPIO17, InputConfig::default().with_pull(Pull::None));
-    let adapter = must(
+    let mut adapter = must(
         "adapter",
         if TRANSCRIPT {
             EspUart::new_with_transcript(uart, monitor, BOUNDS)
@@ -162,6 +162,8 @@ fn main() -> ! {
             EspUart::new(uart, monitor, BOUNDS)
         },
     );
+    let boot_faults = must("RX initialization", adapter.initialize_rx(budget()));
+    info!("BOOT_RX faults={:?}", boot_faults);
     let timing = adapter.timing();
     let addresses = [
         must("left", Address::new(0)),

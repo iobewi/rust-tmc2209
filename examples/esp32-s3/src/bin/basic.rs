@@ -111,7 +111,9 @@ fn main() -> ! {
     // 2. Open the bus at 230400 baud using full transcript mode.
     let uart = checked(EspPort::new(p.UART1, PROFILE.baud, p.GPIO9, p.GPIO8));
     let monitor = Input::new(p.GPIO17, InputConfig::default().with_pull(Pull::None));
-    let adapter = checked(EspUart::new_with_transcript(uart, monitor, BOUNDS));
+    let mut adapter = checked(EspUart::new_with_transcript(uart, monitor, BOUNDS));
+    let boot_faults = checked(adapter.initialize_rx(budget(5_000_000)));
+    println!("BOOT_RX faults={:?}", boot_faults);
     let timing = adapter.timing();
     let addresses = [checked(Address::new(0)), checked(Address::new(1))];
     let mut bus = checked(Bus::new(

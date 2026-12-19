@@ -9,15 +9,21 @@ use esp_hal::{
         Event, Flex, Input,
     },
     time::Instant,
-    uart::{Config, ConfigError, Info, Instance, RxError, TxError, Uart as HalUart, UartInterrupt},
+    uart::{Config, ConfigError, Info, Instance, TxError, Uart as HalUart, UartInterrupt},
     Blocking,
 };
+
+pub use super::rx::{RxError, RxFaults};
 
 use super::{
     echo_capture::{snapshot_valid, Capture, Plan},
     request::{visibility_valid, Request},
+    rx::{self, RxIo},
 };
-use crate::transport::{Echo, EchoEvent, Progress, TailEvent, Tick, Timing, TranscriptEvent, Uart};
+use crate::{
+    bus::Budget,
+    transport::{Echo, EchoEvent, Progress, TailEvent, Tick, Timing, TranscriptEvent, Uart},
+};
 
 /// All values are microseconds. The adapter has no qualified default bounds.
 /// The application must establish these bounds for its exact hardware,
@@ -40,6 +46,7 @@ pub enum EspError {
     Bounds,
     State,
     Clock,
+    InitializationBudget,
     Rx(RxError),
     Tx(TxError),
     StaleRx,
@@ -65,6 +72,9 @@ pub enum EspError {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Phase {
+    Uninitialized,
+    StartupFailed,
+    RecoveryFailed,
     Quiet,
     Armed,
     Sending,
@@ -105,10 +115,63 @@ impl<'d> EspPort<'d> {
         self.baud
     }
 
-    // Same non-consuming count test as esp-hal's S3 read_ready.
-    // C2 will introduce sticky-error-aware bounded RX observations.
-    fn read_ready(&self) -> bool {
-        self.info.regs().status().read().rxfifo_cnt().bits() != 0
+    /// Bounded, non-consuming RX readiness check, including sticky faults.
+    pub fn pending_rx(&self) -> Result<usize, RxError> {
+        rx::pending(self)
+    }
+
+    /// Read at most one FIFO snapshot; on error the buffer is unpublishable.
+    /// No error clearing, FIFO reset or synchronization wait.
+    pub fn read_clean_snapshot(&mut self, buffer: &mut [u8]) -> Result<usize, RxError> {
+        rx::read(self, buffer)
+    }
+
+    fn tx_idle(&self) -> bool {
+        let regs = self.info.regs();
+        regs.status().read().txfifo_cnt().bits() == 0
+            && regs.fsm_status().read().st_utx_out().bits() == 0
+    }
+}
+
+impl RxIo for EspPort<'_> {
+    fn faults(&self) -> RxFaults {
+        let raw = self.info.regs().int_raw().read();
+        RxFaults {
+            overflow: raw.rxfifo_ovf().bit_is_set(),
+            framing: raw.frm_err().bit_is_set(),
+            parity: raw.parity_err().bit_is_set(),
+            glitch: raw.glitch_det().bit_is_set(),
+            break_detected: raw.brk_det().bit_is_set(),
+        }
+    }
+
+    fn count(&self) -> usize {
+        usize::from(self.info.regs().status().read().rxfifo_cnt().bits())
+    }
+
+    fn pop(&mut self) -> u8 {
+        self.info.regs().fifo().read().rxfifo_rd_byte().bits()
+    }
+
+    fn clear(&mut self, faults: RxFaults) {
+        self.info.regs().int_clr().write(|w| {
+            if faults.overflow {
+                w.rxfifo_ovf().clear_bit_by_one();
+            }
+            if faults.framing {
+                w.frm_err().clear_bit_by_one();
+            }
+            if faults.parity {
+                w.parity_err().clear_bit_by_one();
+            }
+            if faults.glitch {
+                w.glitch_det().clear_bit_by_one();
+            }
+            if faults.break_detected {
+                w.brk_det().clear_bit_by_one();
+            }
+            w
+        });
     }
 }
 
@@ -139,6 +202,7 @@ pub struct EspUart<'d> {
     tx_len: usize,
     idle_interval: Option<(Tick, Tick)>,
     idle_armed: bool,
+    recovery_faults: Option<RxFaults>,
 }
 
 impl<'d> EspUart<'d> {
@@ -182,7 +246,7 @@ impl<'d> EspUart<'d> {
             rx_visibility_min,
             transcript: false,
             transcript_len: 0,
-            phase: Phase::Quiet,
+            phase: Phase::Uninitialized,
             active_tx: false,
             end: None,
             cutoff: 0,
@@ -194,6 +258,7 @@ impl<'d> EspUart<'d> {
             tx_len: 0,
             idle_interval: None,
             idle_armed: false,
+            recovery_faults: None,
         })
     }
 
@@ -207,6 +272,96 @@ impl<'d> EspUart<'d> {
         let mut adapter = Self::new(port, monitor, bounds)?;
         adapter.transcript = true;
         Ok(adapter)
+    }
+
+    /// Normalize pre-epoch RX once, while motors are inhibited and external
+    /// power/quiescence prerequisites hold. Uses the caller's existing budget.
+    /// Failure leaves the adapter unusable until external reinitialization.
+    pub fn initialize_rx(&mut self, budget: Budget) -> Result<RxFaults, EspError> {
+        if self.phase != Phase::Uninitialized {
+            return Err(EspError::State);
+        }
+        self.phase = Phase::StartupFailed;
+        if !self.port.tx_idle() {
+            return Err(EspError::State);
+        }
+        self.monitor.unlisten();
+        self.monitor.clear_interrupt();
+        self.monitor.listen(Event::AnyEdge);
+        if self.activity() {
+            return Err(EspError::IdleUnproven);
+        }
+        self.recovery_faults = Some(self.port.faults());
+        let start = Self::clock();
+        let through = Self::add(
+            Self::add(start, self.bounds.gpio_guard)?,
+            self.bounds
+                .timing
+                .recovery_window()
+                .ok_or(EspError::Bounds)?,
+        )?;
+        let mut last = start;
+        for _ in 0..budget.stage_polls.min(budget.total_polls) {
+            let now = Self::clock();
+            if now < last {
+                return Err(EspError::Clock);
+            }
+            if now >= budget.deadline {
+                return Err(EspError::InitializationBudget);
+            }
+            last = now;
+            if self.activity() || !self.port.tx_idle() {
+                return Err(EspError::IdleUnproven);
+            }
+            if now < through {
+                continue;
+            }
+            if self.drain_quiet()? == Progress::Complete(()) {
+                let end = Self::clock();
+                if end < now {
+                    return Err(EspError::Clock);
+                }
+                if end >= budget.deadline {
+                    return Err(EspError::InitializationBudget);
+                }
+                let faults = self.recovery_faults.ok_or(EspError::State)?;
+                self.reset_idle();
+                self.phase = Phase::Quiet;
+                return Ok(faults);
+            }
+        }
+        Err(EspError::InitializationBudget)
+    }
+
+    /// Most recently recorded cancelled/startup RX fault set, before W1C.
+    pub const fn recovery_faults(&self) -> Option<RxFaults> {
+        self.recovery_faults
+    }
+
+    fn drain_quiet(&mut self) -> Result<Progress<()>, EspError> {
+        if self.activity() || !self.port.tx_idle() {
+            return Err(EspError::IdleUnproven);
+        }
+        let faults = match self.recovery_faults {
+            Some(faults) => faults,
+            None => {
+                let faults = self.port.faults();
+                self.recovery_faults = Some(faults);
+                faults
+            }
+        };
+        let count = rx::discard(&mut self.port, faults).map_err(EspError::Rx)?;
+        if self.activity() || !self.port.tx_idle() {
+            return Err(EspError::IdleUnproven);
+        }
+        if count != 0 {
+            return Ok(Progress::Pending);
+        }
+        rx::close(&mut self.port, faults).map_err(EspError::Rx)?;
+        if self.activity() || !self.port.tx_idle() {
+            return Err(EspError::IdleUnproven);
+        }
+        Ok(Progress::Complete(()))
     }
 
     pub const fn timing(&self) -> Timing {
@@ -254,7 +409,7 @@ impl<'d> EspUart<'d> {
         if self.capture != Capture::Collecting {
             return Ok(());
         }
-        let ready = self.port.read_ready();
+        let ready = self.port.pending_rx().map_err(EspError::Rx)? != 0;
         let before = Self::clock();
         let plan = self
             .capture
@@ -286,8 +441,7 @@ impl<'d> EspUart<'d> {
         // ninth classified byte is an extra echo, not a valid boundary.
         let count = self
             .port
-            .hal
-            .read_buffered(&mut self.echo[self.echo_len..])
+            .read_clean_snapshot(&mut self.echo[self.echo_len..])
             .map_err(EspError::Rx)?;
         let after = Self::clock();
         self.echo_len += count;
@@ -347,15 +501,7 @@ impl Uart for EspUart<'_> {
         if self.phase != Phase::Quiet || self.active_tx {
             return Err(EspError::State);
         }
-        let mut stale = [0; 1];
-        if self
-            .port
-            .hal
-            .read_buffered(&mut stale)
-            .map_err(EspError::Rx)?
-            != 0
-            || !self.monitor.is_high()
-        {
+        if self.port.pending_rx().map_err(EspError::Rx)? != 0 || !self.monitor.is_high() {
             self.phase = Phase::Failed;
             return Err(EspError::StaleRx);
         }
@@ -415,6 +561,9 @@ impl Uart for EspUart<'_> {
         if self.phase != Phase::Sending {
             return Err(EspError::State);
         }
+        if self.transcript {
+            let _ = self.port.pending_rx().map_err(EspError::Rx)?;
+        }
         let result = self.poll_end()?;
         if self.transcript {
             if matches!(result, Progress::Complete(_)) {
@@ -438,6 +587,7 @@ impl Uart for EspUart<'_> {
         if self.phase != Phase::Echo {
             return Err(EspError::State);
         }
+        let _ = self.port.pending_rx().map_err(EspError::Rx)?;
         if self.capture != Capture::Complete {
             self.phase = Phase::Failed;
             if let Some(error) = self.capture_error.take() {
@@ -484,8 +634,7 @@ impl Uart for EspUart<'_> {
         let reached = Self::clock() >= delivery_through;
         let count = self
             .port
-            .hal
-            .read_buffered(&mut bytes[self.transcript_len..])
+            .read_clean_snapshot(&mut bytes[self.transcript_len..])
             .map_err(EspError::Rx)?;
         self.transcript_len += count;
         if self.transcript_len >= bytes.len() {
@@ -498,6 +647,9 @@ impl Uart for EspUart<'_> {
         // Empty observation after the absolute delivery boundary, with
         // every preceding byte retained. Do not silently drain a tail.
         let len = self.transcript_len;
+        if self.activity() {
+            return Err(EspError::IdleUnproven);
+        }
         self.reset_idle();
         self.transcript_len = 0;
         self.phase = Phase::Quiet;
@@ -510,16 +662,22 @@ impl Uart for EspUart<'_> {
         }
         let len = bytes.len().min(128);
         self.port
-            .hal
-            .read_buffered(&mut bytes[..len])
+            .read_clean_snapshot(&mut bytes[..len])
             .map_err(EspError::Rx)
     }
 
     fn try_cancel(&mut self) -> Result<Progress<Tick>, Self::Error> {
         // No new bytes may be queued. Complete any accepted prefix, bounded
         // by the transport's polling allowance; no blocking HAL flush.
+        if matches!(
+            self.phase,
+            Phase::Uninitialized | Phase::StartupFailed | Phase::RecoveryFailed
+        ) {
+            return Err(EspError::State);
+        }
         if self.phase != Phase::Cancelled {
             self.reset_idle();
+            self.recovery_faults = None;
             self.phase = Phase::Cancelled;
         }
         let result = self.poll_end()?;
@@ -568,8 +726,7 @@ impl Uart for EspUart<'_> {
         let mut tail = [0; 1];
         let count = self
             .port
-            .hal
-            .read_buffered(&mut tail)
+            .read_clean_snapshot(&mut tail)
             .map_err(EspError::Rx)?;
         if count != 0 {
             self.phase = Phase::Failed;
@@ -577,6 +734,9 @@ impl Uart for EspUart<'_> {
         }
         if !reached {
             return Ok(TailEvent::Pending);
+        }
+        if self.activity() {
+            return Err(EspError::IdleUnproven);
         }
         self.reset_idle();
         self.phase = Phase::Quiet;
@@ -587,17 +747,24 @@ impl Uart for EspUart<'_> {
         if self.phase != Phase::Cancelled || self.active_tx {
             return Err(EspError::State);
         }
-        // Establish the absolute delivery boundary before the final FIFO
-        // snapshot, not after an earlier empty observation.
-        let reached = Self::clock() >= through;
-        let mut discard = [0; 128];
-        let count = self
-            .port
-            .hal
-            .read_buffered(&mut discard)
-            .map_err(EspError::Rx)?;
-        if count != 0 || !reached {
+        let (_, idle_through) = self.idle_interval.ok_or(EspError::IdleUnproven)?;
+        if !self.idle_armed || self.activity() {
+            return Err(EspError::IdleUnproven);
+        }
+        if Self::add(idle_through, self.bounds.timing.delivery)? != through {
+            return Err(EspError::State);
+        }
+        let now = Self::clock();
+        if now < through || now < Self::add(idle_through, self.bounds.gpio_guard)? {
             return Ok(Progress::Pending);
+        }
+        match self.drain_quiet() {
+            Ok(Progress::Complete(())) => {}
+            Ok(Progress::Pending) => return Ok(Progress::Pending),
+            Err(error) => {
+                self.phase = Phase::RecoveryFailed;
+                return Err(error);
+            }
         }
         self.reset_idle();
         self.echo_len = 0;

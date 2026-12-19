@@ -227,7 +227,9 @@ fn main() -> ! {
     let uart = must("uart", EspPort::new(p.UART1, 19_200, p.GPIO9, p.GPIO8));
     info!("TMC-13 EXPERIMENTAL: motors inhibited, configuration only");
     let monitor = Input::new(p.GPIO17, InputConfig::default().with_pull(Pull::None));
-    let adapter = must("adapter", EspUart::new(uart, monitor, BOUNDS));
+    let mut adapter = must("adapter", EspUart::new(uart, monitor, BOUNDS));
+    let boot_faults = must("RX initialization", adapter.initialize_rx(budget()));
+    info!("BOOT_RX faults={:?}", boot_faults);
     let timing = adapter.timing();
     let addresses = [
         must("left", Address::new(0)),

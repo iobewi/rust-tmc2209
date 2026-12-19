@@ -186,3 +186,7 @@ is still required. No change to wiring or motion firmware.
 ## TMC-22 C1 — ESP constructor migration (draft)
 
 The `esp32s3` feature now requires `EspPort::new(peripheral, baud, tx, rx)` before constructing `EspUart`, instead of supplying an independently preconfigured HAL UART. This is a source compatibility change; it binds the private HAL handle and register view to the same consumed instance token. The default generic core is unchanged. The configured baud is nominal, not a measurement; C07 physical/profile linkage remains a subsequent gate. C1 alone does not remove the legacy HAL RX overflow path or qualify TX completion. The UART0 console and historical raw probe migrate with C2. No hardware run is authorized by this change.
+
+## TMC-22 C2a — bounded RX candidate
+
+After creating EspUart, explicitly call initialize_rx with the existing application Budget while drivers are inhibited and external power/quiescence prerequisites hold. A successful call records pre-epoch faults, proves a continuous monitored idle/delivery interval and exposes Quiet; failure requires external reinitialization. EspError::Rx now reports the adapter's RxError/RxFaults (including multiple simultaneous flags and break), not the esp-hal RxError. No error clear occurs during nominal reads. The UART0 console uses the bounded RX API, never clears sticky faults without a wire-idle proof, and remains inhibited on such a fault. Historical diagnostic probe migration is a separate C2 increment; the production adapter's TX proof remains C3.
