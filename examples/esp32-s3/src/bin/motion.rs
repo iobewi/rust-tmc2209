@@ -10,12 +10,11 @@ use core::{
 use esp_hal::{
     gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull},
     time::Instant,
-    uart::{Config, Uart},
 };
 use iobewi_console::{write_record, LineBuf};
 use log::{error, info};
 use rust_tmc2209::{
-    adapter::esp::{Bounds, EspUart},
+    adapter::esp::{Bounds, EspPort, EspUart},
     address::Address,
     bus::{Budget, Bus, State},
     config::PreparedConfig,
@@ -359,15 +358,12 @@ fn main() -> ! {
     iobewi_log::install(console_print, module_path!());
     core::hint::black_box(&iobewi_console::STAMP);
     // Initialize UART before normal UART0 logging.
-    let uart = must(
-        "uart",
-        Uart::new(p.UART1, Config::default().with_baudrate(19_200)),
-    )
-    .with_tx(p.GPIO9)
-    .with_rx(p.GPIO8);
+    let uart = must("uart", EspPort::new(p.UART1, 19_200, p.GPIO9, p.GPIO8));
     info!("TMC-14 EXPERIMENTAL: motion requires explicit BOOT press and release");
     let monitor = Input::new(p.GPIO17, InputConfig::default().with_pull(Pull::None));
-    let adapter = must("adapter", EspUart::new(uart, monitor, BOUNDS));
+    let mut adapter = must("adapter", EspUart::new(uart, monitor, BOUNDS));
+    let boot_faults = must("RX initialization", adapter.initialize_rx(budget()));
+    info!("BOOT_RX faults={:?}", boot_faults);
     let timing = adapter.timing();
     let addresses = [
         must("left", Address::new(0)),

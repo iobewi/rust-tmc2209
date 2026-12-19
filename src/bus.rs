@@ -24,6 +24,7 @@ pub enum State {
 pub enum BusError<E> {
     Topology,
     Timing,
+    AdapterConfiguration,
     State,
     Transport(Error<E>),
     Decode(DecodeError),
@@ -141,6 +142,11 @@ impl<U: Uart> Bus<U> {
         }
         if timing.recovery_window().is_none() {
             return Err(BusError::Timing);
+        }
+        if let Some(configuration) = transport.configuration() {
+            if configuration != (timing, echo) {
+                return Err(BusError::AdapterConfiguration);
+            }
         }
         Ok(Self {
             transport,
