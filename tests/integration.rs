@@ -325,14 +325,8 @@ fn fixed_adapter_profile_is_checked_before_bus_io() {
             }
         }
         for mismatch in [
-            Timing {
-                bit: 6,
-                ..timing
-            },
-            Timing {
-                gaps: 8,
-                ..timing
-            },
+            Timing { bit: 6, ..timing },
+            Timing { gaps: 8, ..timing },
             Timing {
                 margin: 4,
                 ..timing
