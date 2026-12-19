@@ -10,12 +10,11 @@ use core::{
 use esp_hal::{
     gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull},
     time::Instant,
-    uart::{Config, Uart},
 };
 use iobewi_console::{write_record, LineBuf};
 use log::{error, info};
 use rust_tmc2209::{
-    adapter::esp::{Bounds, EspUart},
+    adapter::esp::{Bounds, EspPort, EspUart},
     address::Address,
     bus::{Budget, Bus},
     registers::{Ifcnt, Ioin},
@@ -123,12 +122,7 @@ fn main() -> ! {
     core::hint::black_box(&iobewi_console::STAMP);
     // ESP32-S3 UARTs share FIFO memory. esp-hal 1.1.1 resets it on the
     // first UART initialization, so create the bus UART before logging.
-    let uart = must(
-        "uart",
-        Uart::new(p.UART1, Config::default().with_baudrate(PROFILE.baud)),
-    )
-    .with_tx(p.GPIO9)
-    .with_rx(p.GPIO8);
+    let uart = must("uart", EspPort::new(p.UART1, PROFILE.baud, p.GPIO9, p.GPIO8));
     info!("TMC-12B EXPERIMENTAL: motors inhibited, timing bounds unqualified");
     #[cfg(feature = "uart-bench")]
     info!("RATE_PROFILE baud={} bit_max={} gaps={} margin={} delivery={} master_min={} slave_min={} tx_guard={} snapshot={} gpio_guard={}",

@@ -18,7 +18,7 @@ use esp_hal::{
 use iobewi_console::{write_record, LineBuf};
 use log::{error, info};
 use rust_tmc2209::{
-    adapter::esp::{Bounds, EspError, EspUart},
+    adapter::esp::{Bounds, EspError, EspPort, EspUart},
     address::Address,
     bus::{Budget, Bus, BusError, State},
     config::PreparedConfig,
@@ -1605,18 +1605,14 @@ fn main() -> ! {
     iobewi_log::install(console_print, module_path!());
     core::hint::black_box(&iobewi_console::STAMP);
     // Initialize BOTH UARTs before normal UART0 logging: shared FIFO memory.
+    // Uart::new reconfigures UART0: keep this before normal esp-println output.
     let console = must(
         "console UART0",
         Uart::new(p.UART0, Config::default().with_baudrate(115_200)),
     )
     .with_tx(p.GPIO43)
     .with_rx(p.GPIO44);
-    let uart = must(
-        "uart",
-        Uart::new(p.UART1, Config::default().with_baudrate(PROFILE.baud)),
-    )
-    .with_tx(p.GPIO9)
-    .with_rx(p.GPIO8);
+    let uart = must("uart", EspPort::new(p.UART1, PROFILE.baud, p.GPIO9, p.GPIO8));
     info!("TMC-18 EXPERIMENTAL: VACTUAL and STEP/DIR, explicit serial commands");
     let monitor = Input::new(p.GPIO17, InputConfig::default().with_pull(Pull::None));
     if PRODUCTION_MOTION {

@@ -4,9 +4,12 @@
 //! quiescence. See docs/esp-integration.md. No motor pins are owned here.
 
 use esp_hal::{
-    gpio::{Event, Flex, Input},
+    gpio::{
+        interconnect::{PeripheralInput, PeripheralOutput},
+        Event, Flex, Input,
+    },
     time::Instant,
-    uart::{RxError, TxError, Uart as HalUart, UartInterrupt},
+    uart::{Config, ConfigError, Info, Instance, RxError, TxError, Uart as HalUart, UartInterrupt},
     Blocking,
 };
 
@@ -71,6 +74,44 @@ enum Phase {
     Failed,
 }
 
+/// Owns the HAL UART and the register view of the same consumed instance.
+///
+/// The HAL retains configuration, pins and TX ownership. The instance
+/// information is private and relies on the exactly pinned esp-hal 1.1.1.
+/// Construct before motor enable; HAL startup can synchronize registers.
+pub struct EspPort<'d> {
+    hal: HalUart<'d, Blocking>,
+    info: &'static Info,
+    baud: u32,
+}
+
+impl<'d> EspPort<'d> {
+    /// Configure fixed 8N1 with no flow control, using the existing HAL defaults.
+    pub fn new(
+        peripheral: impl Instance + 'd,
+        baud: u32,
+        tx: impl PeripheralOutput<'d>,
+        rx: impl PeripheralInput<'d>,
+    ) -> Result<Self, ConfigError> {
+        let info = peripheral.info();
+        let hal = HalUart::new(peripheral, Config::default().with_baudrate(baud))?
+            .with_tx(tx)
+            .with_rx(rx);
+        Ok(Self { hal, info, baud })
+    }
+
+    /// Configured nominal baud, not a physical clock calibration.
+    pub const fn baud(&self) -> u32 {
+        self.baud
+    }
+
+    // Same non-consuming count test as esp-hal's S3 read_ready.
+    // C2 will introduce sticky-error-aware bounded RX observations.
+    fn read_ready(&self) -> bool {
+        self.info.regs().status().read().rxfifo_cnt().bits() != 0
+    }
+}
+
 /// Owns a blocking-mode UART and a separate, input-only PDN_UART monitor.
 ///
 /// UART must be freshly configured for fixed 8N1 with no flow control or
@@ -80,7 +121,7 @@ enum Phase {
 ///
 /// This candidate is not yet a qualified physical implementation.
 pub struct EspUart<'d> {
-    uart: HalUart<'d, Blocking>,
+    port: EspPort<'d>,
     monitor: Flex<'d>,
     bounds: Bounds,
     rx_visibility_min: Tick,
@@ -104,12 +145,8 @@ impl<'d> EspUart<'d> {
     /// Requires external initial quiescence, exclusive ownership and
     /// independently justified bounds. Bus::new checks the supplied Timing
     /// and Echo::Present against this adapter's fixed profile.
-    pub fn new(
-        uart: HalUart<'d, Blocking>,
-        monitor: Input<'d>,
-        bounds: Bounds,
-    ) -> Result<Self, EspError> {
-        Self::new_with_rx_visibility_min(uart, monitor, bounds, 0)
+    pub fn new(port: EspPort<'d>, monitor: Input<'d>, bounds: Bounds) -> Result<Self, EspError> {
+        Self::new_with_rx_visibility_min(port, monitor, bounds, 0)
     }
 
     /// Opt in to an independently established lower bound (microseconds)
@@ -120,7 +157,7 @@ impl<'d> EspUart<'d> {
     /// Zero retains the original wire-start cutoff. Nonzero is experimental
     /// until qualified for the exact UART hardware, framing and clock.
     pub fn new_with_rx_visibility_min(
-        uart: HalUart<'d, Blocking>,
+        port: EspPort<'d>,
         monitor: Input<'d>,
         bounds: Bounds,
         rx_visibility_min: Tick,
@@ -139,7 +176,7 @@ impl<'d> EspUart<'d> {
             return Err(EspError::Bounds);
         }
         Ok(Self {
-            uart,
+            port,
             monitor: monitor.into_flex(),
             bounds,
             rx_visibility_min,
@@ -163,11 +200,11 @@ impl<'d> EspUart<'d> {
     /// Experimental complete raw RX transcript, without a narrow echo
     /// snapshot. Use only with Echo::Transcript and the same Timing.
     pub fn new_with_transcript(
-        uart: HalUart<'d, Blocking>,
+        port: EspPort<'d>,
         monitor: Input<'d>,
         bounds: Bounds,
     ) -> Result<Self, EspError> {
-        let mut adapter = Self::new(uart, monitor, bounds)?;
+        let mut adapter = Self::new(port, monitor, bounds)?;
         adapter.transcript = true;
         Ok(adapter)
     }
@@ -197,7 +234,7 @@ impl<'d> EspUart<'d> {
             return Ok(Progress::Complete(end));
         }
         if self.end.is_none() {
-            if !self.uart.interrupts().contains(UartInterrupt::TxDone) {
+            if !self.port.hal.interrupts().contains(UartInterrupt::TxDone) {
                 return Ok(Progress::Pending);
             }
             self.end = Some(Self::add(Self::clock(), self.bounds.tx_guard)?);
@@ -217,7 +254,7 @@ impl<'d> EspUart<'d> {
         if self.capture != Capture::Collecting {
             return Ok(());
         }
-        let ready = self.uart.read_ready();
+        let ready = self.port.read_ready();
         let before = Self::clock();
         let plan = self
             .capture
@@ -248,7 +285,8 @@ impl<'d> EspUart<'d> {
         // Even a full staging buffer is retained until finalization. A
         // ninth classified byte is an extra echo, not a valid boundary.
         let count = self
-            .uart
+            .port
+            .hal
             .read_buffered(&mut self.echo[self.echo_len..])
             .map_err(EspError::Rx)?;
         let after = Self::clock();
@@ -310,7 +348,12 @@ impl Uart for EspUart<'_> {
             return Err(EspError::State);
         }
         let mut stale = [0; 1];
-        if self.uart.read_buffered(&mut stale).map_err(EspError::Rx)? != 0
+        if self
+            .port
+            .hal
+            .read_buffered(&mut stale)
+            .map_err(EspError::Rx)?
+            != 0
             || !self.monitor.is_high()
         {
             self.phase = Phase::Failed;
@@ -332,11 +375,11 @@ impl Uart for EspUart<'_> {
             return Err(EspError::State);
         }
         let request = Request::parse(bytes).ok_or(EspError::InvalidRequest)?;
-        if !self.uart.write_ready() {
+        if !self.port.hal.write_ready() {
             return Ok(0);
         }
-        self.uart.clear_interrupts(UartInterrupt::TxDone.into());
-        if self.uart.interrupts().contains(UartInterrupt::TxDone) {
+        self.port.hal.clear_interrupts(UartInterrupt::TxDone.into());
+        if self.port.hal.interrupts().contains(UartInterrupt::TxDone) {
             self.phase = Phase::Failed;
             return Err(EspError::StaleTxDone);
         }
@@ -355,7 +398,7 @@ impl Uart for EspUart<'_> {
         // Mark potential effects before invoking the HAL.
         self.active_tx = true;
         self.phase = Phase::Sending;
-        match self.uart.write(bytes) {
+        match self.port.hal.write(bytes) {
             Ok(n) if n == bytes.len() => Ok(n),
             Ok(_) => {
                 self.phase = Phase::Failed;
@@ -440,7 +483,8 @@ impl Uart for EspUart<'_> {
         let idle = self.try_idle(from, idle_through)?;
         let reached = Self::clock() >= delivery_through;
         let count = self
-            .uart
+            .port
+            .hal
             .read_buffered(&mut bytes[self.transcript_len..])
             .map_err(EspError::Rx)?;
         self.transcript_len += count;
@@ -465,7 +509,8 @@ impl Uart for EspUart<'_> {
             return Err(EspError::State);
         }
         let len = bytes.len().min(128);
-        self.uart
+        self.port
+            .hal
             .read_buffered(&mut bytes[..len])
             .map_err(EspError::Rx)
     }
@@ -521,7 +566,11 @@ impl Uart for EspUart<'_> {
         }
         let reached = Self::clock() >= through;
         let mut tail = [0; 1];
-        let count = self.uart.read_buffered(&mut tail).map_err(EspError::Rx)?;
+        let count = self
+            .port
+            .hal
+            .read_buffered(&mut tail)
+            .map_err(EspError::Rx)?;
         if count != 0 {
             self.phase = Phase::Failed;
             return Ok(TailEvent::Byte(tail[0]));
@@ -543,7 +592,8 @@ impl Uart for EspUart<'_> {
         let reached = Self::clock() >= through;
         let mut discard = [0; 128];
         let count = self
-            .uart
+            .port
+            .hal
             .read_buffered(&mut discard)
             .map_err(EspError::Rx)?;
         if count != 0 || !reached {

@@ -74,7 +74,7 @@ features or empty files until actual support is implemented.
 
 The optional `esp32s3` feature selects esp-hal 1.1.1 (unstable API) and
 the ROM pin 0.1.4. The default library build has no active dependency.
-`adapter::esp::EspUart` owns the blocking UART and an independent input,
+`adapter::esp::EspUart` owns an `EspPort` and an independent input,
 uses the existing `transport::Uart` trait, and has no default timing
 profile. Board wiring belongs to the application, not the driver.
 
@@ -182,3 +182,7 @@ form a valid transcript and is not ruled out. Physical timing, RX error
 handling and continuous idle evidence remain independent qualification
 obligations; production qualification is BLOCKED. The GPIO17 monitor
 is still required. No change to wiring or motion firmware.
+
+## TMC-22 C1 — ESP constructor migration (draft)
+
+The `esp32s3` feature now requires `EspPort::new(peripheral, baud, tx, rx)` before constructing `EspUart`, instead of supplying an independently preconfigured HAL UART. This is a source compatibility change; it binds the private HAL handle and register view to the same consumed instance token. The default generic core is unchanged. The configured baud is nominal, not a measurement; C07 physical/profile linkage remains a subsequent gate. C1 alone does not remove the legacy HAL RX overflow path or qualify TX completion. The UART0 console and historical raw probe migrate with C2. No hardware run is authorized by this change.
