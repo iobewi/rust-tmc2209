@@ -87,3 +87,7 @@ Required model/oracle cases, mapped to the original TMC-22 matrix:
 - D01–D05: all historical baud profiles, full 128 existing cases + new regressions, strict format/Clippy/debug/release/doc/RISC-V check+build and nine ESP build configurations using Espressif Rust 1.97.0.0. No claim these were run in A.
 
 If runtime code changes, propose inhibited IDLab target run for 230400 only plus justified regressions (read/write, IFCNT, recovery, no replay, restarts). No rotation, no flash at A, no mandatory logic analyzer; separate physical limitations from functional failures per maintainer decision. No physical proof or qualification PASS at A. Keep PR Draft.
+
+## B-R1 review disposition
+
+The independent review of `09cebcc5007dad1bdef8920e36b322d4b8387a58` confirms the source findings and reports the successful exact-dependency C1 compile-only API probe (see B9). [TMC-22B](TMC-22-B.md) B-R1 specifies A §4's independent conservative cancellation proof after the last possible enqueue, rather than permanent fault solely on lost TxDone provenance. Critical-section selection is based on C4 availability evidence, not a prerequisite for recovery. B-R1 defines initial sticky-flag normalization, bounded optional RX reset and explicit evidence classes. Integrated compilation and functional qualification remain open; this is not a physical or final PASS.
