@@ -208,7 +208,7 @@ impl<'d> EspProbe<'d> {
     }
 
     /// Raw historical completion observation, not physical completion proof.
-    pub fn tx_done(&self) -> bool {
+    pub fn tx_done(&mut self) -> bool {
         self.port.hal.interrupts().contains(UartInterrupt::TxDone)
     }
 
