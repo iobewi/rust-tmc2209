@@ -146,3 +146,11 @@ Reviewer report on exact detached clean worktree `2bd37bfd6b8ea6ea2e84279256b3d7
 ### C3 independent compilation gate
 
 Repeat all 29 commands from C2b-R1 on the exact candidate (stable core and Espressif Rust 1.97.0.0, all nine configurations/all binaries); expect 149 tests in debug and release. Review PAC named configuration fields, TX raw flag and FSM reads, one HAL write and no retry, checked brackets/recovery, C07 constructor check and unchanged legacy probe. Record commands, exit codes, warnings, clean worktree, exact SHA and evidence hashes. The compile gate cannot validate FIFO handoff duration, true clock/divider, TX_DONE semantics, W1C or actual recovery; these remain C4. No IDLab/flash/motion for this gate.
+
+### C3 independent compilation result — PASS
+
+Reviewer report on exact detached clean worktree `9521d7fd57d9b9c78386869797db3b140e7aa184`: all 29 commands exit 0; stable 1.100.1, Espressif Rust 1.97.0.0, ld esp-16.1.0; 149/149 debug and release, all 18 Xtensa strict release Clippy/build commands for default and eight features/all binaries, locked tree, fmt, rustdoc, RISC-V check/build and diff check. Only 54 pre-existing RWX warnings. All six review points checked, including named PAC reads and expected HAL configuration, strict enqueue provenance, count/partial/Unproven cancellation, fresh guarded completion, no replay, and unchanged core/profiles/budgets/manifests/locks/no unsafe. Real readback, enqueue distribution, raw TX_DONE persistence and recovery remain target controls. Evidence reported at /workspace/qualification/tmc-22-c3/{checks.sh,c3-build-checks.txt,SHA256SUMS}; external review workspace not accessible here, not independently rerun. No target access. C3 compile PASS; proceed to C4 preparation only.
+
+## TMC-22C4 — preparation
+
+See [TMC-22-C4](TMC-22-C4.md) for precise evidence classes, qualification-only instrumentation and injectors, independent software case ledger, inhibited board_1 campaign and authorization requirements. No instrumented build yet, no flash, no IDLab access, no target PASS. The existing C3 functional candidate remains unchanged by this documentation commit. Keep Draft; obtain separate authorization naming exact image and actions only after C4a compile/source review.
