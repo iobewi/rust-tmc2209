@@ -78,7 +78,10 @@ fn event_before_first_poll_and_lost_event() {
     assert_eq!(state.end(), None);
     assert!(!state.is_idle());
     assert_eq!(state.cancel(512, 513, IDLE, 5, 5), Ok(Progress::Pending));
-    assert_eq!(state.cancel(513, 514, IDLE, 5, 5), Ok(Progress::Complete(514)));
+    assert_eq!(
+        state.cancel(513, 514, IDLE, 5, 5),
+        Ok(Progress::Complete(514))
+    );
 }
 
 #[test]
@@ -108,7 +111,10 @@ fn slow_or_unknown_submission_recovers_without_done() {
 #[test]
 fn cancellation_rejects_nonempty_or_busy_after_bound() {
     let (mut state, _) = submit(100, 150, 4, Some(4));
-    assert_eq!(state.cancel(361, 362, BUSY, 5, 5), Err(ProofError::NotStopped));
+    assert_eq!(
+        state.cancel(361, 362, BUSY, 5, 5),
+        Err(ProofError::NotStopped)
+    );
     assert_eq!(state.cancel(363, 364, IDLE, 5, 5), Err(ProofError::Clock));
     assert_eq!(state.begin(), Err(ProofError::State));
 }
@@ -117,7 +123,10 @@ fn cancellation_rejects_nonempty_or_busy_after_bound() {
 fn cancel_pending_or_no_submission_uses_fresh_anchor() {
     let (mut state, _) = submit(100, 102, 4, Some(2));
     assert_eq!(state.cancel(212, 213, IDLE, 5, 5), Ok(Progress::Pending));
-    assert_eq!(state.cancel(213, 214, IDLE, 5, 5), Ok(Progress::Complete(214)));
+    assert_eq!(
+        state.cancel(213, 214, IDLE, 5, 5),
+        Ok(Progress::Complete(214))
+    );
     let mut idle = State::Idle(None);
     assert_eq!(idle.cancel(9, 10, IDLE, 5, 5), Ok(Progress::Complete(10)));
 }
@@ -139,7 +148,13 @@ fn clock_and_arithmetic_fail_closed() {
     let (mut state, _) = submit(100, 102, 4, Some(4));
     assert_eq!(state.nominal(110, 109, DONE, 5), Err(ProofError::Clock));
     let (mut state, _) = submit(100, 102, 4, Some(4));
-    assert_eq!(state.nominal(u64::MAX, u64::MAX, DONE, 5), Err(ProofError::Clock));
+    assert_eq!(
+        state.nominal(u64::MAX, u64::MAX, DONE, 5),
+        Err(ProofError::Clock)
+    );
     let (mut state, _) = submit(100, 102, 4, Some(4));
-    assert_eq!(state.cancel(110, 111, IDLE, u64::MAX, 5), Err(ProofError::Clock));
+    assert_eq!(
+        state.cancel(110, 111, IDLE, u64::MAX, 5),
+        Err(ProofError::Clock)
+    );
 }
