@@ -98,7 +98,7 @@ First source increment: EspPort consumes the same HAL Instance used for the priv
 
 Reviewer report for exact detached clean worktree `1c09ca50cda8cb9907048907480640a76f19a016`: 29 commands, all exit 0. Rust stable 1.100.1, Espressif Rust 1.97.0.0, GNU ld 2.46 (esp-16.1.0), espflash 4.7.0. Core tree, fmt, strict Clippy, debug/release (129/129 each), rustdoc warnings-as-errors, RISC-V release check/build, git diff --check pass. Nine ESP configurations (default and eight feature combinations) strict release Clippy/build, all six bins, example fmt/locked metadata pass. 54 existing RWX linker warnings; no new warning reported. No new unsafe or dependency. Source review confirms same HAL TX and legacy RX paths aside from equivalent instance-bound STATUS read-ready. Evidence reported at /workspace/qualification/tmc-22-c1/{checks.sh,c1-build-checks.txt,SHA256SUMS} in reviewer's workspace; not accessible or rerun in this workspace. No bench access. C1 is a compile gate, not hardware qualification; C2 may start. C07 configured baud vs Bounds, console and raw probe migration, register semantics and remaining A01–D05 stay open.
 
-## TMC-22C2a — bounded motor/console RX increment (candidate)
+## TMC-22C2a — bounded motor/console RX increment (compile gate PASS)
 
 C2 is partitioned to keep the first runtime RX change independently compilable: C2a motor adapter, console, startup normalization and host register-order model; C2b historical diagnostic raw probe migration and any remaining C2 evidence. No TX submission/completion redesign until C3.
 
@@ -109,3 +109,9 @@ C2 is partitioned to keep the first runtime RX change independently compilable: 
 - Public esp32s3 EspError::Rx now carries adapter RxError with simultaneous fault details, not HAL RxError. Initial normalization is explicit before Bus construction; configured baud vs Bounds still C3. No new dependencies/unsafe, no changes to core transport or timing constants.
 
 Integrated C2a Clippy/build, model tests, target A05/A06 and complete A01–A06 acceptance remain pending at candidate creation. No hardware run, no final qualification PASS. Keep Draft; do not advance to C3 until C2 complete.
+
+### C2a independent compile result — PASS
+
+Reviewer report for exact detached clean worktree `5dbbbd36332b3886d49620acd3a13e7b6c27d8cc`: 29 commands, all exit 0. Stable 1.100.1, Espressif Rust 1.97.0.0, GNU ld esp-16.1.0; 134/134 debug and release, tree/fmt/strict Clippy/rustdoc/RISC-V check and build, git diff --check against C1, nine ESP configurations strict release Clippy/build (18 commands, all binaries), nested format/locked metadata. 54 existing RWX warnings only. No added unsafe, manifests or locks. Reported evidence: /workspace/qualification/tmc-22-c2a/{checks.sh,c2a-build-checks.txt,SHA256SUMS}; external review workspace not accessible here, not independently rerun. No bench access. C2a compilation PASS, not physical RX/target qualification.
+
+Review dispositions: explicitly document public EspError::Rx payload, InitializationBudget and mandatory initialize_rx before arm; exercise actual shared drain boundary decision on host (Bus guard computes recovery minus delivery); retain cold boot with VM absent/BRK_DET/GLITCH_DET/W1C semantics as target evidence, including intended fail-closed StartupFailed/RecoveryFailed on persistent faults; console sticky fault remains inhibited without clear. C2b may start. C3 still open.
