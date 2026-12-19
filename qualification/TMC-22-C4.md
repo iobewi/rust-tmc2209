@@ -1,6 +1,6 @@
 # TMC-22C4 — Target qualification plan (board_1)
 
-**DRAFT / C4c initial campaign partially executed, T06 FAIL; R1 proposed, not compiled or authorized. See section 11 (supersedes the original injector/order in sections 2–10).**
+**DRAFT / Initial C4c T06 FAIL; corrective C4a-R3 compilation PASS, target authorization pending. Sections 11–12 supersede the original injector/order in sections 2–10.**
 
 Reference: PR #22, branch fix/audit-esp-uart-contract. Qualified C3 source candidate `9521d7fd57d9b9c78386869797db3b140e7aa184` (29/29 commands; 149/149 debug and release; 18/18 ESP commands); TMC-22B-R1 B8/B10 and TMC-21 evidence decision. This plan is not a flash authorization. A later exact instrumented firmware candidate and its compile gate must precede the authorization request.
 
@@ -160,3 +160,19 @@ A TMC communication failure after fault injection is not proof of ESP FIFO recov
 - Fresh authorization after gate PASS for each exact image, SHA256, board_1, address 0x10000 and actions, plus independent inhibition through flash/reset and confirmed node topology. No authorization inherited from the earlier campaign. Record current board state before action; do not assume power/boot state. Preserve prior reports and source/image associations. PR remains Draft.
 
 C4c-R1 status: implementation candidate, independent compilation/source review and target execution pending. The initial FAIL is retained, not reclassified.
+
+## 12. C4a-R3 independent qualification — PASS
+
+C4a-R2 exact source `465db4d45d1983688d37d46e339147b0e3d6fe7b`: 36/38 commands passed; both fmt checks failed on import ordering only. Independent review confirmed the injector CRC 0x34, 34 x 4 bytes, bounded TX stop and spacing, no RX consumption/clear during injection, isolation, unchanged production path and original T07 code. Do not flash R2 images.
+
+C4a-R3 exact source `98e681313e12e8fce72b55c923af4acf6dd24c8b`: one import reordered, no functional diff. Independent detached clean worktree: 38/38 checks exit 0 (37 previous plus additional image), 155/155 debug and release, fmt checks, strict clippy (including direct Xtensa library with each feature), nine normal builds, three dedicated builds, exclusion PASS. Only historical RWX (57 occurrences). No new unsafe or dependency changes. GitHub PR workflow success observed; external build and hashes reported by reviewer, not rerun here.
+
+| Exact BIN (R3) | Bytes | SHA-256 |
+| --- | ---: | --- |
+| uart_qualification.bin | 170928 | 7acf53629fa6c8886ad3b58fe46bf4e517630d6aa3b296b9b9bca5ca9275d41c |
+| overflow_qualification.bin | 141296 | 277e58fff80a259d728b263d35e7ab5f8912f67b8e9e70502e6134226bbb305e |
+| console_qualification.bin | 112608 | 495bd52be105c8d1cc061d64cbedcee56598d93eb976e12b46f4ef804b4507ae |
+
+Independent evidence location: `/workspace/qualification/tmc-22-c4a-r3/` in reviewer environment, checks.sh, c4ar3-build-checks.txt, BIN/ELF and SHA256SUMS. Use exact binary files, not a rebuilt equivalent; full ELF hashes remain in reviewer manifest. Proposed application address 0x10000 subject to actual identity/partition verification. Reviewer reports board_1 still holds the completed R1 console image (340b32a5…). No new device access.
+
+C4c-R1 remains pending separate explicit authorization. Require current absent-node-2/topology and independent inhibition confirmation, exact board/image/hash/address, scope of actions; run nominal before isolated T06 last, no retry/power sequence. T07 evidence remains associated with original R1 image (unchanged code confirmed); no new T07 flash required unless specifically requalified/authorized. T08 conditional separate. Uninstrumented control remains open: build and audit an inhibited control from R3, or obtain explicit maintainer protocol amendment accepting historical evidence with limitation. Do not silently waive. Section 11 remains governing for target behavior. PR stays Draft.
