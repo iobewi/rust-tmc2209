@@ -1612,7 +1612,10 @@ fn main() -> ! {
     )
     .with_tx(p.GPIO43)
     .with_rx(p.GPIO44);
-    let uart = must("uart", EspPort::new(p.UART1, PROFILE.baud, p.GPIO9, p.GPIO8));
+    let uart = must(
+        "uart",
+        EspPort::new(p.UART1, PROFILE.baud, p.GPIO9, p.GPIO8),
+    );
     info!("TMC-18 EXPERIMENTAL: VACTUAL and STEP/DIR, explicit serial commands");
     let monitor = Input::new(p.GPIO17, InputConfig::default().with_pull(Pull::None));
     if PRODUCTION_MOTION {
