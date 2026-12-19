@@ -2,7 +2,10 @@
 use core::cell::{Cell, RefCell};
 
 use super::{tx, EspError, EspPort, EspUart, Phase, RxFaults, RxIo, TxState};
-use crate::{bus::Budget, transport::{Progress, Tick}};
+use crate::{
+    bus::Budget,
+    transport::{Progress, Tick},
+};
 
 #[path = "qualification_model.rs"]
 mod model;
@@ -20,8 +23,21 @@ pub struct Observation {
 }
 
 impl Observation {
-    fn new(before: Tick, after: Tick, status: tx::Status, complete: Option<Tick>, error: bool) -> Self {
-        Self { before, after, done: status.done, idle: status.idle, complete, error }
+    fn new(
+        before: Tick,
+        after: Tick,
+        status: tx::Status,
+        complete: Option<Tick>,
+        error: bool,
+    ) -> Self {
+        Self {
+            before,
+            after,
+            done: status.done,
+            idle: status.idle,
+            complete,
+            error,
+        }
     }
 }
 
@@ -50,9 +66,17 @@ pub struct Report {
 impl Report {
     const fn new() -> Self {
         Self {
-            reads: Histogram::new(), writes: Histogram::new(), target_calls: 0, bootstrap_calls: [0; 2], other_writes: 0,
-            delayed: None, nominal_first_done: None, nominal_last: None,
-            cancel_first: None, cancel_last: None, cancel_polls: 0,
+            reads: Histogram::new(),
+            writes: Histogram::new(),
+            target_calls: 0,
+            bootstrap_calls: [0; 2],
+            other_writes: 0,
+            delayed: None,
+            nominal_first_done: None,
+            nominal_last: None,
+            cancel_first: None,
+            cancel_last: None,
+            cancel_polls: 0,
         }
     }
 }
@@ -71,7 +95,10 @@ impl Default for Telemetry {
 
 impl Telemetry {
     pub const fn new() -> Self {
-        Self { report: RefCell::new(Report::new()), delay: Cell::new(DelayGate::Disarmed) }
+        Self {
+            report: RefCell::new(Report::new()),
+            delay: Cell::new(DelayGate::Disarmed),
+        }
     }
 
     /// Take and reset statistics only between transactions.
@@ -94,9 +121,20 @@ impl Telemetry {
         selected
     }
 
-    pub(super) fn submission(&self, bytes: &[u8], start: Tick, finish: Tick, accepted: Option<usize>, delay: bool) {
+    pub(super) fn submission(
+        &self,
+        bytes: &[u8],
+        start: Tick,
+        finish: Tick,
+        accepted: Option<usize>,
+        delay: bool,
+    ) {
         let mut r = self.report.borrow_mut();
-        let histogram = if bytes.len() == 4 { &mut r.reads } else { &mut r.writes };
+        let histogram = if bytes.len() == 4 {
+            &mut r.reads
+        } else {
+            &mut r.writes
+        };
         histogram.observe(start, finish, accepted == Some(bytes.len()));
         r.nominal_first_done = None;
         if DelayGate::target(bytes) {
@@ -107,13 +145,26 @@ impl Telemetry {
             r.other_writes += 1;
         }
         if delay {
-            r.delayed = Some(DelayRecord { start, finish, accepted });
+            r.delayed = Some(DelayRecord {
+                start,
+                finish,
+                accepted,
+            });
         }
     }
 
-    pub(super) fn nominal(&self, before: Tick, after: Tick, status: tx::Status, result: &Result<Progress<Tick>, EspError>) {
+    pub(super) fn nominal(
+        &self,
+        before: Tick,
+        after: Tick,
+        status: tx::Status,
+        result: &Result<Progress<Tick>, EspError>,
+    ) {
         let mut r = self.report.borrow_mut();
-        let complete = match result { Ok(Progress::Complete(end)) => Some(*end), _ => None };
+        let complete = match result {
+            Ok(Progress::Complete(end)) => Some(*end),
+            _ => None,
+        };
         let observed = Observation::new(before, after, status, complete, result.is_err());
         if status.done && r.nominal_first_done.is_none() {
             r.nominal_first_done = Some(observed);
@@ -121,9 +172,18 @@ impl Telemetry {
         r.nominal_last = Some(observed);
     }
 
-    pub(super) fn cancel(&self, before: Tick, after: Tick, status: tx::Status, result: &Result<Progress<Tick>, tx::ProofError>) {
+    pub(super) fn cancel(
+        &self,
+        before: Tick,
+        after: Tick,
+        status: tx::Status,
+        result: &Result<Progress<Tick>, tx::ProofError>,
+    ) {
         let mut r = self.report.borrow_mut();
-        let complete = match result { Ok(Progress::Complete(end)) => Some(*end), _ => None };
+        let complete = match result {
+            Ok(Progress::Complete(end)) => Some(*end),
+            _ => None,
+        };
         let observed = Observation::new(before, after, status, complete, result.is_err());
         if r.cancel_first.is_none() {
             r.cancel_first = Some(observed);
@@ -196,9 +256,15 @@ impl<'d> EspUart<'d> {
     /// Fixed 17 x 8 zero bytes, never reads RX or clears RX flags.
     /// Each batch uses the same TX proof state and conservative drain bound.
     /// The caller must next run Transport::cancel/idle/drain, never normalize.
-    pub fn qualification_overflow(&mut self, budget: Budget) -> Result<(usize, RxFaults), EspError> {
-        if self.qualification.is_none() || self.phase != Phase::Quiet ||
-            self.port.pending_rx().map_err(EspError::Rx)? != 0 || !self.monitor.is_high() {
+    pub fn qualification_overflow(
+        &mut self,
+        budget: Budget,
+    ) -> Result<(usize, RxFaults), EspError> {
+        if self.qualification.is_none()
+            || self.phase != Phase::Quiet
+            || self.port.pending_rx().map_err(EspError::Rx)? != 0
+            || !self.monitor.is_high()
+        {
             return Err(EspError::State);
         }
         self.reset_idle();
@@ -209,7 +275,9 @@ impl<'d> EspUart<'d> {
             if !self.tx.is_idle() || !self.port.tx_idle() || Self::clock() >= budget.deadline {
                 return Err(EspError::StaleTx);
             }
-            self.port.hal.clear_interrupts(super::UartInterrupt::TxDone.into());
+            self.port
+                .hal
+                .clear_interrupts(super::UartInterrupt::TxDone.into());
             let status = self.port.tx_status();
             if status.done || !status.idle {
                 return Err(EspError::StaleTxDone);
@@ -221,13 +289,23 @@ impl<'d> EspUart<'d> {
             }
             let result = self.port.hal.write(&[0; 8]);
             let finish = Self::clock();
-            self.tx.record(start, finish, 8, result.as_ref().ok().copied(), self.bounds.master_bit_min).map_err(Self::proof_error)?;
+            self.tx
+                .record(
+                    start,
+                    finish,
+                    8,
+                    result.as_ref().ok().copied(),
+                    self.bounds.master_bit_min,
+                )
+                .map_err(Self::proof_error)?;
             if result.map_err(EspError::Tx)? != 8 {
                 return Err(EspError::PartialTx);
             }
             let mut stopped = false;
             for _ in 0..budget.stage_polls {
-                remaining = remaining.checked_sub(1).ok_or(EspError::InitializationBudget)?;
+                remaining = remaining
+                    .checked_sub(1)
+                    .ok_or(EspError::InitializationBudget)?;
                 let before = Self::clock();
                 let status = self.port.tx_status();
                 let after = Self::clock();
@@ -235,7 +313,17 @@ impl<'d> EspUart<'d> {
                     return Err(EspError::Clock);
                 }
                 previous = after;
-                if let Progress::Complete(_) = self.tx.cancel(before, after, status, self.bounds.timing.bit, self.bounds.tx_guard).map_err(Self::proof_error)? {
+                if let Progress::Complete(_) = self
+                    .tx
+                    .cancel(
+                        before,
+                        after,
+                        status,
+                        self.bounds.timing.bit,
+                        self.bounds.tx_guard,
+                    )
+                    .map_err(Self::proof_error)?
+                {
                     stopped = true;
                     break;
                 }

@@ -14,7 +14,13 @@ pub struct Histogram {
 
 impl Histogram {
     pub(crate) const fn new() -> Self {
-        Self { bins: [0; BINS], total: 0, max: 0, crossings: 0, invalid: 0 }
+        Self {
+            bins: [0; BINS],
+            total: 0,
+            max: 0,
+            crossings: 0,
+            invalid: 0,
+        }
     }
 
     pub(crate) fn observe(&mut self, start: Tick, finish: Tick, full: bool) {
