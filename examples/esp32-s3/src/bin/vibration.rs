@@ -32,6 +32,8 @@ mod uart_profile;
 
 #[path = "../console_abort.rs"]
 mod console_abort;
+#[path = "../console_order.rs"]
+mod console_order;
 #[path = "../session_trace.rs"]
 mod session_trace;
 #[path = "../vibration_plan.rs"]
@@ -243,23 +245,14 @@ fn wait_for_command(console: &mut Console<'_>) -> Result<GatePoll, MotionError> 
     // old queued command. A continuously flooded console fails closed.
     // Without an independent RX-wire idle monitor, never clear sticky faults.
     // A console fault requires explicit reinitialization while inhibited.
-    let mut discard = [0; 32];
-    let mut drained = false;
-    for _ in 0..32 {
-        if console
-            .read_clean_snapshot(&mut discard)
-            .map_err(|_| MotionError::Console)?
-            == 0
-        {
-            drained = true;
-            break;
-        }
-    }
-    if !drained {
-        return Err(MotionError::Console);
-    }
-    let challenge = Rng::new().random();
-    let mut gate = CommandGate::new(challenge);
+    let (challenge, mut gate) = console_order::prepare_gate(
+        |discard| console.read_clean_snapshot(discard),
+        || {
+            let challenge = Rng::new().random();
+            (challenge, CommandGate::new(challenge))
+        },
+    )
+    .map_err(|_| MotionError::Console)?;
     info!(
         "COMMAND_WAIT nonce={:08x}; BASE/SWEEP nonce | RUN nonce node microsteps rpm [mode mA] | COMPARE nonce node fwd/rev | LISTEN nonce node rpm profile; LF",
         challenge
@@ -917,7 +910,7 @@ impl Bench<'_> {
         }
         self.pins.enable(node);
         let stationary = wait_interruptible(&mut self.console, 500);
-        self.pins.inhibit();
+        let stationary = console_order::inhibit_then(|| self.pins.inhibit(), || stationary);
         if let Err(error) = stationary {
             return finish_capture(stage, Err(error));
         }
@@ -929,9 +922,13 @@ impl Bench<'_> {
             capture(&mut self.i2c, &mut self.console, count)
         })();
         // Local inhibition FIRST, including on STOP and sample failure.
-        self.pins.inhibit();
-        write_velocity(&mut self.bus, address, 0);
-        let completed = finish_capture(stage, result);
+        let completed = console_order::inhibit_then(
+            || self.pins.inhibit(),
+            || {
+                write_velocity(&mut self.bus, address, 0);
+                finish_capture(stage, result)
+            },
+        );
         check_nodes(&mut self.bus, self.addresses, stage);
         if completed {
             if let Err(error) = wait_interruptible(&mut self.console, 500) {
@@ -986,8 +983,10 @@ impl Bench<'_> {
             Ok(capture)
         })();
         // On every exit, also when a pulse wait or IMU read fails.
-        self.pins.inhibit();
-        let completed = finish_capture(2, result);
+        let completed = console_order::inhibit_then(
+            || self.pins.inhibit(),
+            || finish_capture(2, result),
+        );
         check_nodes(&mut self.bus, self.addresses, 3);
         if completed {
             report_trace(&trace, node, mode);
@@ -1097,44 +1096,46 @@ impl Bench<'_> {
         })();
         // Inhibit FIRST on every exit. A failed/uncertain write is never
         // retried. Even a confirmed zero is not an emergency stop.
-        self.pins.inhibit();
-        let completed = match result {
-            Ok(()) => true,
-            Err(DynamicError::Bus(error)) => {
-                error!(
-                    "FAIL dynamic bus node={} confirmed={} cause={:?}; drivers inhibited",
-                    node, confirmed, error
-                );
-                halt();
-            }
-            Err(DynamicError::Motion(error)) => {
-                // A known healthy bus can receive an explicit zero only
-                // after inhibition. No recovery or replay of an unsure word.
-                if self.bus.state() != State::Ready {
-                    error!("FAIL dynamic state; drivers inhibited");
+        let completed = console_order::inhibit_then(
+            || self.pins.inhibit(),
+            || match result {
+                Ok(()) => true,
+                Err(DynamicError::Bus(error)) => {
+                    error!(
+                        "FAIL dynamic bus node={} confirmed={} cause={:?}; drivers inhibited",
+                        node, confirmed, error
+                    );
                     halt();
                 }
-                must(
-                    "dynamic cleanup zero",
-                    dynamic_write(&mut self.bus, address, zero, now_us()),
-                );
-                confirmed += 1;
-                info!(
-                    "DYNAMIC_CLEANUP node={} code=0 confirmed; drivers inhibited",
-                    node
-                );
-                match error {
-                    MotionError::Abort => {
-                        info!("STOPPED stage=1; drivers inhibited");
-                        false
-                    }
-                    other => {
-                        error!("FAIL dynamic cause={:?}; drivers inhibited", other);
+                Err(DynamicError::Motion(error)) => {
+                    // A known healthy bus can receive an explicit zero only
+                    // after inhibition. No recovery or replay of an unsure word.
+                    if self.bus.state() != State::Ready {
+                        error!("FAIL dynamic state; drivers inhibited");
                         halt();
                     }
+                    must(
+                        "dynamic cleanup zero",
+                        dynamic_write(&mut self.bus, address, zero, now_us()),
+                    );
+                    confirmed += 1;
+                    info!(
+                        "DYNAMIC_CLEANUP node={} code=0 confirmed; drivers inhibited",
+                        node
+                    );
+                    match error {
+                        MotionError::Abort => {
+                            info!("STOPPED stage=1; drivers inhibited");
+                            false
+                        }
+                        other => {
+                            error!("FAIL dynamic cause={:?}; drivers inhibited", other);
+                            halt();
+                        }
+                    }
                 }
-            }
-        };
+            },
+        );
         let after = must("dynamic IFCNT", self.bus.read::<Ifcnt>(address, budget())).count();
         let peer_after = must("peer IFCNT", self.bus.read::<Ifcnt>(peer, budget())).count();
         info!(
@@ -1254,42 +1255,44 @@ impl Bench<'_> {
             Ok(())
         })();
         // Always inhibit before cleanup, logging, or any diagnostic call.
-        self.pins.inhibit();
-        let completed = match result {
-            Ok(()) => true,
-            Err(DynamicError::Bus(error)) => {
-                error!(
-                    "FAIL ramp bus node={} confirmed={} cause={:?}; drivers inhibited",
-                    node, confirmed, error
-                );
-                halt();
-            }
-            Err(DynamicError::Motion(error)) => {
-                if self.bus.state() != State::Ready {
-                    error!("FAIL ramp state; drivers inhibited");
+        let completed = console_order::inhibit_then(
+            || self.pins.inhibit(),
+            || match result {
+                Ok(()) => true,
+                Err(DynamicError::Bus(error)) => {
+                    error!(
+                        "FAIL ramp bus node={} confirmed={} cause={:?}; drivers inhibited",
+                        node, confirmed, error
+                    );
                     halt();
                 }
-                must(
-                    "ramp cleanup zero",
-                    dynamic_write(&mut self.bus, address, zero, now_us()),
-                );
-                confirmed += 1;
-                info!(
-                    "{}_CLEANUP node={} code=0 confirmed; drivers inhibited",
-                    label, node
-                );
-                match error {
-                    MotionError::Abort => {
-                        info!("STOPPED stage=1; drivers inhibited");
-                        false
-                    }
-                    other => {
-                        error!("FAIL ramp cause={:?}; drivers inhibited", other);
+                Err(DynamicError::Motion(error)) => {
+                    if self.bus.state() != State::Ready {
+                        error!("FAIL ramp state; drivers inhibited");
                         halt();
                     }
+                    must(
+                        "ramp cleanup zero",
+                        dynamic_write(&mut self.bus, address, zero, now_us()),
+                    );
+                    confirmed += 1;
+                    info!(
+                        "{}_CLEANUP node={} code=0 confirmed; drivers inhibited",
+                        label, node
+                    );
+                    match error {
+                        MotionError::Abort => {
+                            info!("STOPPED stage=1; drivers inhibited");
+                            false
+                        }
+                        other => {
+                            error!("FAIL ramp cause={:?}; drivers inhibited", other);
+                            halt();
+                        }
+                    }
                 }
-            }
-        };
+            },
+        );
         let after = must("ramp IFCNT", self.bus.read::<Ifcnt>(address, budget())).count();
         let peer_after = must("ramp peer IFCNT", self.bus.read::<Ifcnt>(peer, budget())).count();
         info!(
@@ -1438,45 +1441,47 @@ impl Bench<'_> {
             Ok(())
         })();
         // Both bridges are inhibited before any logging or cleanup call.
-        self.pins.inhibit();
-        let completed = match result {
-            Ok(()) => true,
-            Err(DynamicError::Bus(error)) => {
-                error!(
-                    "FAIL dual bus confirmed={:?} cause={:?}; drivers inhibited",
-                    confirmed, error
-                );
-                halt();
-            }
-            Err(DynamicError::Motion(error)) => {
-                if self.bus.state() != State::Ready {
-                    error!("FAIL dual state; drivers inhibited");
+        let completed = console_order::inhibit_then(
+            || self.pins.inhibit(),
+            || match result {
+                Ok(()) => true,
+                Err(DynamicError::Bus(error)) => {
+                    error!(
+                        "FAIL dual bus confirmed={:?} cause={:?}; drivers inhibited",
+                        confirmed, error
+                    );
                     halt();
                 }
-                // A failed cleanup halts: both bridges are already inhibited.
-                for node in order.nodes() {
-                    must(
-                        "dual cleanup zero",
-                        dynamic_write(&mut self.bus, addresses[node], zero, now_us()),
-                    );
-                    confirmed[node] += 1;
-                    info!(
-                        "DUAL_CLEANUP node={} code=0 confirmed; drivers inhibited",
-                        node
-                    );
-                }
-                match error {
-                    MotionError::Abort => {
-                        info!("STOPPED stage=1; drivers inhibited");
-                        false
-                    }
-                    other => {
-                        error!("FAIL dual cause={:?}; drivers inhibited", other);
+                Err(DynamicError::Motion(error)) => {
+                    if self.bus.state() != State::Ready {
+                        error!("FAIL dual state; drivers inhibited");
                         halt();
                     }
+                    // A failed cleanup halts: both bridges are already inhibited.
+                    for node in order.nodes() {
+                        must(
+                            "dual cleanup zero",
+                            dynamic_write(&mut self.bus, addresses[node], zero, now_us()),
+                        );
+                        confirmed[node] += 1;
+                        info!(
+                            "DUAL_CLEANUP node={} code=0 confirmed; drivers inhibited",
+                            node
+                        );
+                    }
+                    match error {
+                        MotionError::Abort => {
+                            info!("STOPPED stage=1; drivers inhibited");
+                            false
+                        }
+                        other => {
+                            error!("FAIL dual cause={:?}; drivers inhibited", other);
+                            halt();
+                        }
+                    }
                 }
-            }
-        };
+            },
+        );
         for (node, address) in addresses.into_iter().enumerate() {
             let after = must("dual IFCNT", self.bus.read::<Ifcnt>(address, budget())).count();
             info!(

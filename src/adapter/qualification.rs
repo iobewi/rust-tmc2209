@@ -1,7 +1,7 @@
 //! Opt-in inhibited qualification only. No raw handle or arbitrary TX API.
 use core::cell::{Cell, RefCell};
 
-use super::{tx, EspError, EspPort, EspUart, Phase, RxFaults, RxIo, TxState};
+use super::{tx, EspError, EspPort, EspUart, Phase, RxFaults, RxIo};
 use crate::{
     bus::Budget,
     transport::{Progress, Tick},

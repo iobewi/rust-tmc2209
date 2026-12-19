@@ -154,3 +154,7 @@ Reviewer report on exact detached clean worktree `9521d7fd57d9b9c78386869797db3b
 ## TMC-22C4 — preparation
 
 See [TMC-22-C4](TMC-22-C4.md) for precise evidence classes, qualification-only instrumentation and injectors, independent software case ledger, inhibited board_1 campaign and authorization requirements. No instrumented build yet, no flash, no IDLab access, no target PASS. The existing C3 functional candidate remains unchanged by this documentation commit. Keep Draft; obtain separate authorization naming exact image and actions only after C4a compile/source review.
+
+### C4a independent compilation and source review — FAIL
+
+Exact candidate 9df5c8a8d58dd83b8943bef9e5a923597df8b321: 29 historical commands pass, 151/151 debug/release, feature isolation and normal-bin exclusion pass, opt-in release binaries build with unused TxState warning. Direct strict Xtensa library Clippy fails with uart-qualification; esp32s3 alone passes. Also correct invalid example --all-targets (E0463 missing test) to --bins and add both direct library strict checks. Reviewer reports one-line removal passing on disposable copy only. No target access; failed candidate images must not be flashed. See TMC-22-C4 section 8 for R1 disposition of A06/B02/T03 and C4b prerequisites. R1 adds shared host-tested inhibit-before-continuation and bounded pre-gate preparation used by actual vibration and inhibited console drill, and preserves T03 partial telemetry on nominal Bus errors. Full independent exact-commit requalification pending; keep Draft.

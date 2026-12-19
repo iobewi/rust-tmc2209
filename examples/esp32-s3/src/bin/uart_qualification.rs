@@ -166,7 +166,6 @@ fn histogram(label: &str, size: usize, h: &Histogram) {
             );
         }
     }
-    require("nominal bracket", h.crossings == 0 && h.invalid == 0);
 }
 
 #[esp_hal::main]
@@ -288,24 +287,28 @@ fn main() -> ! {
     let mut expected = counters(&mut bus, addresses);
     let _ = telemetry.take();
     for context in ["quiet", "logging"] {
-        for round in 0..250 {
-            for (node, address) in addresses.into_iter().enumerate() {
-                let ioin = must("read", bus.read::<Ioin>(address, budget()));
-                check_pins(ioin, address);
-                must("zero write", bus.write(address, zero, budget()));
-                expected[node] = (expected[node] + 1) & 0xff;
-                require(
-                    "IFCNT delta/peer",
-                    counters(&mut bus, addresses) == expected,
-                );
-                if context == "logging" {
-                    println!(
-                        "T02 context={} round={} node={} counters={:?}",
-                        context, round, node, expected
-                    );
+        let nominal = (|| -> Result<(), BusError<EspError>> {
+            for round in 0..250 {
+                for (node, address) in addresses.into_iter().enumerate() {
+                    let ioin = bus.read::<Ioin>(address, budget())?;
+                    check_pins(ioin, address);
+                    bus.write(address, zero, budget())?;
+                    expected[node] = (expected[node] + 1) & 0xff;
+                    let actual = [
+                        bus.read::<Ifcnt>(addresses[0], budget())?.count(),
+                        bus.read::<Ifcnt>(addresses[1], budget())?.count(),
+                    ];
+                    require("IFCNT delta/peer", actual == expected);
+                    if context == "logging" {
+                        println!(
+                            "T02 context={} round={} node={} counters={:?}",
+                            context, round, node, expected
+                        );
+                    }
                 }
             }
-        }
+            Ok(())
+        })();
         let report = telemetry.take();
         histogram(context, 4, &report.reads);
         histogram(context, 8, &report.writes);
@@ -319,6 +322,15 @@ fn main() -> ! {
             report.preflight_previous_done,
             report.preflight_clean,
             report.nominal_completions
+        );
+        // Report both histogram sizes and the actual failure before halting.
+        must("nominal context", nominal);
+        require(
+            "nominal bracket",
+            report.reads.crossings == 0
+                && report.reads.invalid == 0
+                && report.writes.crossings == 0
+                && report.writes.invalid == 0,
         );
         require(
             "preflight and nominal ledger",
