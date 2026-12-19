@@ -1,28 +1,77 @@
-# TMC-22: Audit ESP UART FIFO, TX completion and adapter contracts
+# TMC-22 — Audit ESP UART FIFO, TX completion and adapter contracts
 
-**Draft — implementation not started.**
+**DRAFT — partial implementation. Not ready for independent final qualification or merge.**
 
-Independent pre-publication audit follow-up: **C03, C04, C07, C09**.
+## Scope and traceability
 
-## Objective
-Remove or bound hidden HAL assumptions in the ESP32-S3 UART path, retaining 230400 baud as the functionally qualified reference. Depends on TMC-21 where recovery semantics overlap.
+- PR #22, branch `fix/audit-esp-uart-contract`.
+- Qualified main: `01f2b7b1bff25fcb5114e571d1f07a05a1c95e0e` (TMC-21 accepted by maintainer).
+- Branch integration commit: `7c176c5660af1d23c09f77dbed20dff7fd7ec92d`; no change to main, no forced update.
+- C07 implementation: `d5cf4410a5eeefb3637feadbcdf35e706b63869e`.
+- C07 formatting-corrected code candidate: `8842ff5eac116c05a4a73529d8dec45a1a81ede6`.
+- TMC-22 scope: C03, C04, C07, C09; production profile 230400 baud unchanged.
+- No flash, IDLab access, movement or hardware test performed. No new dependency or unsafe code.
 
-## Work
-- **C03 (major):** inspect the exact esp-hal 1.1.1 RX overflow path (including console STOP reception); avoid or bound FIFO reset/synchronization waits and return explicit errors. Do not equate a software polling budget with a bound on a blocking HAL primitive.
-- **C04 (open question):** establish whether sequential TX FIFO enqueue and preemption can expose intermediate TxDone or an intercharacter gap that exceeds the TMC2209 protocol limit. Verify against hardware documentation and HAL source; if necessary redesign enqueue/completion with a robust bounded contract. Do not assume the hypothesis is a reproduced bug.
-- **C07 (minor):** make mismatched bus/adapter mode or timing configuration detectable before transmission, preferably through a coherent construction path or explicit checked contract.
-- **C09 (open question):** define the physical UART envelope and evidence needed for separation, FIFO integrity, signal quality and compensated corruption; retain D6 as BLOCKED without independent physical evidence.
+## C03 — Confirmed unbounded HAL dependency, open
 
-## Acceptance
-- Reproduce overflow and timeout conditions with a mock/instrumented path; prove every affected software loop terminates or explicitly report an unresolved dependency bound. No silent loss, replay or unsafe continuation.
-- Test partial TX, delayed enqueue, premature completion, cancellation and recovery; verify profile mismatch rejects before TX.
-- Compare 19200/57600/transcript profiles on the software model and retain 230400 production default. Any changes to HAL, physical timing or production path require an explicit hardware requalification proposal; no testing on the bench in this draft.
-- Document what is established from source, model and physical measurement separately.
+Exact source: [esp-hal 1.1.1 ESP32-S3 UART module](https://docs.espressif.com/projects/rust/esp-hal/1.1.1/esp32s3/src/esp_hal/uart/mod.rs.html).
+Source line numbers are Rust source line numbers, not browser line numbers.
 
-## Common constraints
-- Audit baseline: `d8035dc93efcd97a9b40158bd5bb89fc45f394bf` (main, after TMC-20). Finding IDs refer to the independent pre-publication audit, not the historical qualification verdicts.
-- This is a planning-only draft. No implementation or validation is claimed yet. Rebase onto the then-current main before implementation; do not merge on the basis of this document.
-- Preserve no_std, allocation-free core and existing qualified behavior unless a specific documented contract change is needed. No unrelated refactor or silent weakening of checks.
-- For code changes: independent regression oracle/reproducer (fails before, passes after), format, strict Clippy, debug/release tests, RISC-V check; build affected ESP32-S3 binaries with the pinned/known-working toolchain. Record exact candidate SHA and results. Independent review before ready-for-review/merge.
-- No flash, IDLab access, movement or physical qualification without separate authorization. Distinguish software evidence from hardware evidence; D6 remains BLOCKED until measured/proven.
+- `Uart::read_buffered` delegates to RX (2039–2041), then to the UART Info (1344–1346).
+- Info::read_buffered (3687–3701) snapshots the FIFO count, checks errors, then reads a bounded number of bytes; it does not wait for a new byte.
+- Info::check_for_errors (3614–3629), however, invokes rxfifo_reset after observing overflow. Reset asserts and deasserts the FIFO reset bit (3534–3542), with register synchronization for each transition.
+- ESP32-S3 sync_regs (942–959) uses the UART ID register update bit and spins until hardware clears it; there is no software deadline or finite poll count. The error may never be returned if synchronization fails.
+- This is a confirmed source-level limitation, not a measured hardware hang. A transport deadline outside the function cannot interrupt it. Checking read_ready first or replacing read_buffered by check_for_errors does not solve it. A raw precheck alone leaves a race between that observation and the HAL's internal check.
+- In the existing adapter this path is present in arm_rx, poll_capture, try_transcript, try_read, try_finish_rx and try_drain. Console check_abort and wait_for_command in vibration.rs also use read_buffered. Returned console errors already abort, but an internal blocking wait can prevent the upper layer from reaching local inhibition.
+- The HAL checked initialization/configuration path also synchronizes registers; this must be separated from bounded runtime operation.
 
+Alternatives to evaluate:
+1. Prefer a small reviewed HAL API/fix providing genuinely bounded FIFO operations and explicit error reporting, including reset synchronization; do not silently truncate or ignore overflow.
+2. A safe, ESP-specific register-layer implementation with exclusive ownership and bounded state machine may avoid this HAL path. Raw flag snapshots, error clearing, FIFO access and reset handshakes must be designed as one coherent operation, not a second unsynchronized owner of the UART. Prove races and error-before/after-read behavior, including the console. Avoid new unsafe code.
+3. Permanent fail-closed fault on unrecoverable hardware synchronization is acceptable as a design option only if the upper layer can react and inhibited state is demonstrable. Do not retry uncertain writes.
+
+No C03 production fix is proposed as complete in this candidate. A01–A06 are not run.
+
+## C04 — FIFO/physical completion analysis, open
+
+References: [ESP32-S3 TRM v1.8 chapter 26](https://documentation.espressif.com/esp32-s3_technical_reference_manual_en.pdf), registers UART_INT_RAW_REG, UART_STATUS_REG, UART_FSM_STATUS_REG (pp. 948–949, 961–962); [TMC2209 rev 1.09, section 4.1](https://www.analog.com/media/en/technical-documentation/data-sheets/tmc2209_datasheet_rev1.09.pdf#page=18).
+
+- Requests are already prepared as complete 4- or 8-byte datagrams by the core. HAL write (3658–3672) waits for available FIFO space, computes a count and writes bytes individually. The current adapter checks write_ready, clears TxDone once, marks possible effects and calls write. It rejects a partial returned count but does not independently prove a continuous enqueue or that the sampled completion event belongs to the final byte.
+- The hardware exposes FIFO occupancy separately from the transmitter FSM and the TX-done raw event. FIFO occupancy alone cannot establish that the last stop bit has finished; TX-done describes completion of queued hardware data, not a logical multi-byte software request.
+- TMC2209 resets UART reception when successive start bits are separated by more than 63 bit periods. At 230400 nominal baud that limit is about 273.4 µs, versus 43.4 µs per 8N1 character; the available additional gap is about 230 µs at nominal baud (not a qualified bound). A long preemption after an initial enqueue could cross it and allow an intermediate completion. No occurrence on the real device or exact flag persistence semantics across a refill have been established.
+- Candidate directions: reserve enough FIFO capacity for the entire small frame, bound the enqueue under all relevant scheduling/interrupt contexts, then verify physical idle with fresh completion evidence plus any justified margin. A critical section alone is insufficient without a bound and analysis of all interrupt levels and other execution contexts. DMA is not automatically preferable for 4–8 bytes. Do not increase timeouts to mask the issue.
+- Cancellation must account for every accepted byte, never issue new bytes, and preserve the TMC-21 recovery/no-replay contract. If a valid current implementation can be proven, retain it.
+
+No C04 TX behavior change; B01–B07 are not run. An architecture decision remains pending.
+
+## C07 — Explicit fixed-profile contract, implemented; qualification pending
+
+The existing ESP adapter stores its own Timing and a transcript mode flag, while Bus::new accepts Timing and Echo independently. Previously the constructor only verified topology and that Timing::recovery_window was representable.
+
+The proposed change adds a pure optional Uart::configuration method returning the fixed (Timing, Echo) where applicable. Transport forwards the query privately; Bus::new rejects a differing pair via BusError::AdapterConfiguration before creating the bus or calling UART I/O. EspUart reports Present or Transcript using its existing mode flag and bounds. Generic UART adapters with no fixed profile retain their existing contract via None. Echo::Absent remains available to generic adapters and is not claimed to be physically supported by the echoing ESP single-wire adapter.
+
+This preserves the existing constructors and no_std core. It does add a public BusError variant; downstream exhaustive matches may need updating. It does not read back the actual UART baud/clock configuration from the hardware and is not a validation of scheduling or physical timing bounds. An additional audit of profile construction against real configured baud remains needed.
+
+New integration test fixed_adapter_profile_is_checked_before_bus_io exercises the nine actual/requested echo mode combinations, four Timing field mismatches for each actual mode, and asserts no request frames. It proves logical constructor behavior only, not physical ESP behavior. Baseline lifecycle test remains a control with a generic non-fixed adapter.
+
+## C09 — Evidence and physical envelope
+
+- CRC, length, echo-policy checks, IFCNT/readback, state transitions and non-replay can be checked in software. IDLab can provide functional evidence of behavior on the tested board and setup. CRC8 cannot exclude every possible corruption and compensating corruption in a transcript is not ruled out.
+- Electrical thresholds, rise/fall times, short glitches, collision content, true wire timing, hardware FIFO event semantics and GPIO synchronization margins are not established by simulation or firmware counters alone. Keep these separate from demonstrated functional defects.
+- Maintainer decision from TMC-21: unavailable logic analyzer is not an automatic merge blocker. D6 and other unmeasured instrumental observations can remain explicitly NOT COVERED without failing solely for lack of instrumentation. A demonstrated defect or unbounded software operation is still a functional issue to address.
+- Do not claim physical echo isolation for transcript mode. No new electrical proof is claimed.
+
+## Controls and status
+
+Environment limitation: repository reads/writes available via GitHub connector, but local clone and local Rust toolchains unavailable (including Espressif Rust 1.97.0.0). First push CI run [252](https://github.com/iobewi/rust-tmc2209/actions/runs/50479087880) used Rust 1.100.1, passed cargo tree --locked, failed rustfmt on two formatting-only test expressions, and skipped subsequent checks. Formatting corrected in the code candidate above. Corrected push CI run [254](https://github.com/iobewi/rust-tmc2209/actions/runs/50479133221) checked out the exact corrected code SHA and completed successfully: cargo tree, rustfmt, strict Clippy (all targets), release tests (129 passed including one new integration test and one doctest), RISC-V release check, nested example rustfmt and locked metadata. Rust/Cargo 1.100.1.
+
+- C01–C03 matrix (logical configuration tests): covered by the new passing release integration test; independent qualification and physical adapter build pending.
+- A01–A06, B01–B07, D01–D05: pending; no claim of pass.
+- Mandatory debug tests, RISC-V release build, rustdoc warnings check, git diff --check, nine ESP configurations and Xtensa release bins/clippy: pending. The 128 existing cases passed in release CI along with the new test; this is not a debug or ESP-target build result.
+- No hardware tests authorized in this phase.
+
+## Proposed subsequent qualification
+
+Finish C03/C04 implementation and complete the mandate's A01–D05 matrix, preserving all TMC-21 guarantees. Run all prescribed software and ESP target checks. If UART runtime changes justify hardware requalification, propose a separate targeted IDLab campaign: inhibited drivers, 230400 reference, reads/writes and IFCNT, absence of response and recovery, no replay, repeatability after restart. No systematic historical endurance rerun, no rotation and no mandatory logic analyzer.
+
+Keep PR #22 Draft. Independent review and maintainer authorization remain required. Do not merge or start TMC-23.
