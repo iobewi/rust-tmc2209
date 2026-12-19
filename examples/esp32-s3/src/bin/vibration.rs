@@ -983,10 +983,8 @@ impl Bench<'_> {
             Ok(capture)
         })();
         // On every exit, also when a pulse wait or IMU read fails.
-        let completed = console_order::inhibit_then(
-            || self.pins.inhibit(),
-            || finish_capture(2, result),
-        );
+        let completed =
+            console_order::inhibit_then(|| self.pins.inhibit(), || finish_capture(2, result));
         check_nodes(&mut self.bus, self.addresses, 3);
         if completed {
             report_trace(&trace, node, mode);
