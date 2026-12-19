@@ -100,3 +100,36 @@ R1 dispositions:
 - C4b: before any authorization verify IDLab UART0 supports exact 136 NUL bytes and STOP LF (binary, not a textual escape), and node 2 is independently known absent. If unsupported/unknown, corresponding target case remains BLOCKED until a reviewed safe alternative. No access performed to verify these prerequisites yet.
 
 Expected 154 host tests each debug/release. R1 requires full independent gate; C4a remains FAIL on original exact candidate and pending on R1. The source change includes a shared console control-flow refactor but no generic Bus/Transport changes, timing budget change, dependency addition or unsafe. Draft retained, no IDLab/board/flash until exact images and explicit authorization.
+
+## 9. C4a-R1 independent qualification — PASS
+
+Exact source candidate `3ac8702aa14b6cf652036f6222fed2105243e71f`, detached clean worktree. Independent reviewer reports 37/37 commands exit 0; 154/154 debug and release, historical 29/29, opt-in strict Xtensa bins, direct strict Xtensa library with esp32s3 and uart-qualification, both dedicated release images. Feature isolation and required-bin exclusion confirmed. Only known RWX linker warnings (56: 54 historical + 2 qualification bins). No unsafe added, no manifest or lock change from `9df5c8a8d58dd83b8943bef9e5a923597df8b321`. The erroneous previous SHA in the conversational mandate mixed two hashes; the correct original C4a FAIL SHA is the one above, as already stated in section 8.
+
+Reviewer inspected all five vibration exits and T07, verified equivalent cleanup/inhibition ordering, shared 32-snapshot pre-gate logic and sticky fault preventing actual new gate creation; three new tests pass. A06 M/source requirement closed (helper-order test alone is limited; call-site review is essential). T03 retains both histograms and ledger on Bus errors without retry; semantic IOIN/IFCNT errors still halt immediately. B02 M static proof accepted, target call ledger still mandatory. B8 functional target rows remain pending. No claim of physical stop-bit, GPIO or universal timing proof.
+
+Evidence externally reported at /workspace/qualification/tmc-22-c4a-r1/{checks.sh,c4ar1-build-checks.txt,SHA256SUMS} and BIN/ELF files. Not independently rerun or retrieved here. Exact reported images (not deterministic bit-for-bit across rebuilds because application descriptor timestamp differs):
+
+| Artifact | Size bytes | SHA-256 |
+| --- | ---: | --- |
+| uart_qualification.bin | 170048 | a1861ce38bc39a31edaa04069408105e9b5ee382d81c864f840bdffc192fcf5d |
+| uart_qualification.elf | not reported | c1d1c141508e7e998df022712368844445e138867bcdcf08a09c8a042ece436a |
+| console_qualification.bin | 112608 | 340b32a59154dc0d9cc26a78796a4018b65194245db9fb8e2d30b6822836b702 |
+| console_qualification.elf | not reported | caf3f4706abf61665b6bc39c2157f08f6caab1606b205046e70189b8136c0020 |
+
+Retain these precise binaries; ELF hashes are traceability only, never flash ELF. Proposed application flash address 0x10000, not authorization or proof of current partition. Before programming inspect actual partition/capacity/identity, verify SHA256 of exact file and plan, read back full programmed image and compare SHA256. Abort on mismatch. Failed C4a images prohibited. A documentation-only followup does not replace the exact source SHA of these images.
+
+## 10. C4b preauthorization — partial, no live IDLab access
+
+Static source capability verified against IDLab commit [cb30e6ecb2761c67bd5cf244c8b5f7015bb1ab89](https://github.com/iobewi/idlab/commit/cb30e6ecb2761c67bd5cf244c8b5f7015bb1ab89), via repository reads only:
+- [Python client](https://github.com/iobewi/idlab/blob/cb30e6ecb2761c67bd5cf244c8b5f7015bb1ab89/clients/python/src/idlab_client/__init__.py#L142-L148): write_uart accepts bytes of length 1..1900 and sends data.hex().
+- [Server](https://github.com/iobewi/idlab/blob/cb30e6ecb2761c67bd5cf244c8b5f7015bb1ab89/core/server.py#L892-L896): validates hex as 1..1900 byte pairs; forwards hex unchanged (956–957).
+- [Board connector](https://github.com/iobewi/idlab/blob/cb30e6ecb2761c67bd5cf244c8b5f7015bb1ab89/core/board-connector.js#L494-L497): reconstructs Uint8Array from pairs and session.write; [serial console](https://github.com/iobewi/idlab/blob/cb30e6ecb2761c67bd5cf244c8b5f7015bb1ab89/core/serial-console.js) writes the Uint8Array verbatim (UTF-8 conversion only for string inputs). Existing fake-serial test includes literal NUL. No deployed-version or live UART claim.
+- Approved payload format, once separately authorized and matching READY markers: Python bytes `b"STOP\n"` (exact 5 bytes, hex 53544f500a), `bytes(136)` (exact 136 zero bytes, 272 hex digits). Send one API request each with no suffix, no CR, no UTF-8 text escape, no retry; log actual byte count/hex, timestamps, board generation, capture cursor and lost-byte count. Can verify client/server behavior in isolated mocks or code review without live device. Live installed/deployed revision/compatible implementation needs independent confirmation prior to any board access/operation. Do not send test bytes to an unknown/previous application.
+
+Still open before C4b authorization:
+1. Confirm deployed IDLab/client capability through local deployment records or equivalent offline source/fixture; identify version/revision and connection mapping to UART0. Static source PASS alone is not target proof.
+2. Independent current wiring/strap inventory or maintainer confirmation: exactly the two TMC2209 nodes at 0/1 on board_1, no node 2 or other writer; ENN high and STEP low independent of firmware through reset/flash, VM/VIO stable, GPIO mapping and isolation confirmed. Do not use the test's own absent-node request as its sole precondition. Do not infer current wiring from historical success.
+3. Per sections 2/4, uninstrumented inhibited functional control: select audited integration uart-production-recovery (or reviewed equivalent), build from exact candidate without qualification feature, record image hash, size, address and independent source/build check. If choosing instead to accept historical uninstrumented evidence, obtain explicit maintainer protocol amendment before authorization; no silent waiver. No additional uninstrumented image has been supplied in the C4a-R1 report.
+4. Identify expected current image/boot state, flash identity and partition prerequisites through offline records/maintainer. Live read-only inventory, loader transitions, flash, reset and UART transmissions require explicit authorized scope naming board_1, each exact file/address/hash and operations. Require physical independent inhibit, no motor enable or STEP generation, no OTP writes, no arbitrary UART input, no erasure outside authorized region, stop on unexpected failure, no retry. Restore only an independently named image with separate approval. T08 conditional VM power sequence remains unauthorized; it requires separate named authorization and controlled capability.
+
+C4a-R1 PASS. C4b remains PENDING; no access, no firmware launch, no bench actions, no new physical claims. C4c remains PENDING and PR Draft.
