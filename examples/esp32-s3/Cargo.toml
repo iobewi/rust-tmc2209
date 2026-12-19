@@ -30,6 +30,11 @@ name = "console_qualification"
 path = "src/bin/console_qualification.rs"
 required-features = ["uart-qualification"]
 
+[[bin]]
+name = "overflow_qualification"
+path = "src/bin/overflow_qualification.rs"
+required-features = ["uart-qualification"]
+
 [dependencies]
 rust-tmc2209 = { path = "../..", features = ["esp32s3"] }
 esp-hal = { version = "=1.1.1", features = ["esp32s3", "unstable"] }

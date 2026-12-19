@@ -1,6 +1,10 @@
 //! Fixed-size qualification statistics and one-shot selector (host-testable).
 use crate::transport::Tick;
 
+// A single valid IOIN read to the absent node, never an arbitrary byte stream.
+pub(crate) const OVERFLOW_FRAME: [u8; 4] = [0x05, 0x02, 0x06, 0x34];
+pub(crate) const OVERFLOW_BATCHES: usize = 34;
+
 pub(crate) const BINS: usize = 128;
 
 #[derive(Clone, Copy, Debug)]

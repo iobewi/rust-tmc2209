@@ -1,6 +1,6 @@
 # TMC-22C4 — Target qualification plan (board_1)
 
-**DRAFT / preparation only / NOT AUTHORIZED / NOT EXECUTED.**
+**DRAFT / C4c initial campaign partially executed, T06 FAIL; R1 proposed, not compiled or authorized. See section 11 (supersedes the original injector/order in sections 2–10).**
 
 Reference: PR #22, branch fix/audit-esp-uart-contract. Qualified C3 source candidate `9521d7fd57d9b9c78386869797db3b140e7aa184` (29/29 commands; 149/149 debug and release; 18/18 ESP commands); TMC-22B-R1 B8/B10 and TMC-21 evidence decision. This plan is not a flash authorization. A later exact instrumented firmware candidate and its compile gate must precede the authorization request.
 
@@ -133,3 +133,30 @@ Still open before C4b authorization:
 4. Identify expected current image/boot state, flash identity and partition prerequisites through offline records/maintainer. Live read-only inventory, loader transitions, flash, reset and UART transmissions require explicit authorized scope naming board_1, each exact file/address/hash and operations. Require physical independent inhibit, no motor enable or STEP generation, no OTP writes, no arbitrary UART input, no erasure outside authorized region, stop on unexpected failure, no retry. Restore only an independently named image with separate approval. T08 conditional VM power sequence remains unauthorized; it requires separate named authorization and controlled capability.
 
 C4a-R1 PASS. C4b remains PENDING; no access, no firmware launch, no bench actions, no new physical claims. C4c remains PENDING and PR Draft.
+
+## 11. C4c initial target evidence and R1 disposition
+
+Independent bench report for exact C4a-R1 source `3ac8702aa14b6cf652036f6222fed2105243e71f`, images in section 9 (both application SHA256 readbacks matched at 0x10000). Reported evidence, not reproduced by the maintainer:
+
+| Case | Initial verdict | Observation |
+| --- | --- | --- |
+| T01 | PASS (observed boot) | Fixed configuration accepted; UART1 approximately 230461 baud; both IOIN valid and inhibited. |
+| T02/T03 | BLOCKED | Never reached: original automatic T06 preceded nominal tests. |
+| T04 | PASS (absent-node part) | Echo-only transcript expected 12/received 4; recovery and unchanged IFCNT. Deliberate budget subcase not reached. |
+| T05 | BLOCKED | Not reached. |
+| T06 | FAIL | 136 NUL bytes caused real RX overflow with count 128; actual DrainOnly recovery recorded overflow and ended with clean flags/count zero. Next node 0 read returned echo only (12/4). MCU reset alone did not restore response; VM interruption and MCU reset restored communications before the automatic sequence reproduced the failure. |
+| T07 | PASS | Separate console image; STOP and actual binary 136-NUL UART0 overflow; inhibition precedes analysis, sticky fault rejects new gate. |
+| T08 | NOT QUALIFIED | Incidental VM intervention was not a controlled T08 proof. |
+
+A TMC communication failure after fault injection is not proof of ESP FIFO recovery failure, nor proof of a specific TMC parser/autobaud mechanism. No FIFO reset is justified by these observations alone. Do not repeat the NUL injection on PDN_UART, replay the previous automatic sequence, or relax the protocol to make this a PASS. The NUL injection on isolated UART0 for T07 remains appropriate and unchanged. T06 overall and A05 target closure remain open.
+
+### C4c-R1 corrective qualification implementation
+
+- Keep production Bus, Transport, RX/TX proof, HAL version, profiles, budgets and recovery unchanged. Remove overflow from the nominal firmware entirely. Three independent opt-in binaries: `uart_qualification` (T01, T04 absent check, T02/T03, T04 budget, T05), `overflow_qualification` (T06 only with baseline/absent check), `console_qualification` (unchanged T07). Shared raw read helpers retain the original checked transcript/CRC/IOIN/IFCNT and actual Transport recovery.
+- New fixed injector sends **34 separate valid four-byte IOIN reads to node 2**, fixed bytes `05 02 06 34` (host test against the production read encoder), 136 transmitted bytes total. These are read requests, not writes, and require independent confirmation node 2 remains absent and no other writer. Before injection both real nodes must respond with valid inhibited IOIN/IFCNT; absent-node probe must be echo-only and recover cleanly with unchanged IFCNT. No arbitrary injection API, no RX consumption or RX flag clearing during injection, one HAL write per packet, no retry/suffix. Every packet has the existing TX cancellation proof; after proven stop, wait the conservative existing full recovery window, with sampled high line, monotonic clock and finite stage/total polls/deadline. This spacing is a test-injector isolation guard, not a change to the nominal packet timing contract or proof of continuous electrical idle.
+- Require actual overflow latch (otherwise BLOCKED, never PASS based on sent count). Record count/faults, run unchanged Transport cancel/idle/drain with fresh anchor, require empty/clean plus recorded overflow. Then raw IOIN on both nodes and unchanged IFCNT versus baseline before any bootstrap; no writes in this dedicated firmware. Distinguish ESP cleanup outcome from end-to-end TMC communication. If post-drain clean but communication still fails, stop: T06 FAIL and design an isolated RX-only bench alternative, not a speculative reset of a clean ESP FIFO. If ESP drain itself fails, review the bounded reset design separately. Never auto-retry or power-cycle.
+- Run the nominal image first, including uninstrumented inhibited functional control per sections 2/10 (still outstanding unless explicitly amended by maintainer), then separately authorized overflow image last. Stop on any unexpected failure; never let a failed overflow test invalidate or block independent nominal evidence. Do not infer new target PASS from prior T01/T04; report exact tested image. T07 functional evidence remains attached to its original image; independent review must confirm the unchanged console/inhibition path, or requalify it. T08 remains separate and conditional.
+- Requalification gate on the exact new SHA: repeat all 37 C4a-R1 checks (expect 155 host tests each debug/release), strict direct library clippy for both features, examples fmt and strict opt-in `--bins`; replace dedicated build with `cargo +esp build --release --locked --features uart-qualification --bin uart_qualification --bin overflow_qualification --bin console_qualification`. Verify all three opt-in bins absent from all nine normal builds, lock/safety unchanged, fixed read frame/CRC and poll bounds, no production changes and nominal source cannot call overflow. Only known RWX warnings allowed. Produce and hash precise BIN/ELF files, log commands and toolchains; no flash of rebuilt/previous candidates without matching scope. No bench access in this compilation gate.
+- Fresh authorization after gate PASS for each exact image, SHA256, board_1, address 0x10000 and actions, plus independent inhibition through flash/reset and confirmed node topology. No authorization inherited from the earlier campaign. Record current board state before action; do not assume power/boot state. Preserve prior reports and source/image associations. PR remains Draft.
+
+C4c-R1 status: implementation candidate, independent compilation/source review and target execution pending. The initial FAIL is retained, not reclassified.

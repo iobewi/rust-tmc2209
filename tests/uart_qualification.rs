@@ -37,3 +37,16 @@ fn histogram_strict_crossing_and_saturated_bin() {
     assert_eq!(stats.crossings, 2);
     assert_eq!(stats.invalid, 2);
 }
+
+#[test]
+fn overflow_plan_is_fixed_valid_read_only() {
+    use model::{OVERFLOW_BATCHES, OVERFLOW_FRAME};
+    use rust_tmc2209::{
+        address::Address,
+        datagram::{read_request, RegisterAddress},
+    };
+
+    let expected = read_request(Address::new(2).unwrap(), RegisterAddress::new(6).unwrap());
+    assert_eq!(OVERFLOW_FRAME, expected);
+    assert_eq!(OVERFLOW_BATCHES * OVERFLOW_FRAME.len(), 136);
+}

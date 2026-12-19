@@ -3,139 +3,29 @@
 #![forbid(unsafe_code)]
 
 // TMC-22 C4: qualification-only, no motion path.
-use core::{fmt::Debug, panic::PanicInfo};
-use esp_hal::{
-    gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull},
-    time::Instant,
-};
+use core::panic::PanicInfo;
+use esp_hal::gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull};
 use esp_println::println;
 use rust_tmc2209::{
     adapter::esp::{
         qualification::{Histogram, Telemetry},
-        Bounds, EspError, EspPort, EspUart,
+        EspError, EspPort, EspUart,
     },
     address::Address,
     bus::{Budget, Bus, BusError, State, WriteFailure},
-    crc::crc8,
-    datagram::{read_request, RegisterAddress},
     registers::{Ifcnt, Ioin, Vactual},
-    transport::{Echo, Error, Limit, Transport},
+    transport::{Echo, Error, Transport},
 };
 
-#[allow(dead_code)]
-#[path = "../uart_profile.rs"]
-mod uart_profile;
+#[path = "../uart_qualification_common.rs"]
+mod common;
+use common::{budget, check_absent, halt, must, require, BOUNDS, PROFILE};
 
 esp_bootloader_esp_idf::esp_app_desc!();
-
-const PROFILE: uart_profile::Profile = uart_profile::RATE_230400;
-const BOUNDS: Bounds = Bounds {
-    timing: PROFILE.timing,
-    master_bit_min: PROFILE.master_bit_min,
-    slave_bit_min: PROFILE.slave_bit_min,
-    tx_guard: PROFILE.tx_guard,
-    snapshot: PROFILE.snapshot,
-    gpio_guard: PROFILE.gpio_guard,
-};
 
 #[panic_handler]
 fn panic(_: &PanicInfo<'_>) -> ! {
     halt()
-}
-
-fn halt() -> ! {
-    loop {
-        core::hint::spin_loop();
-    }
-}
-
-fn must<T, E: Debug>(label: &str, result: Result<T, E>) -> T {
-    match result {
-        Ok(value) => value,
-        Err(error) => {
-            println!("FAIL {}: {:?}", label, error);
-            halt()
-        }
-    }
-}
-
-fn require(label: &str, condition: bool) {
-    if !condition {
-        println!("FAIL {}", label);
-        halt();
-    }
-}
-
-fn now() -> u64 {
-    Instant::now().duration_since_epoch().as_micros()
-}
-
-fn budget() -> Budget {
-    Budget {
-        deadline: must("deadline", now().checked_add(5_000_000).ok_or("overflow")),
-        stage_polls: 200_000,
-        total_polls: 100_000_000,
-    }
-}
-
-fn limit(b: Budget) -> Limit {
-    Limit {
-        deadline: b.deadline,
-        polls: b.stage_polls,
-    }
-}
-
-fn window(end: u64) -> (u64, u64, u64) {
-    let wire = must("wire", PROFILE.timing.wire_window().ok_or("overflow"));
-    let recovery = must("guard", PROFILE.timing.recovery_window().ok_or("overflow"));
-    let from = must("from", end.checked_add(wire).ok_or("overflow"));
-    let delivery = must("delivery", end.checked_add(recovery).ok_or("overflow"));
-    (from, delivery - PROFILE.timing.delivery, delivery)
-}
-
-fn recover(transport: &mut Transport<EspUart<'_>>) {
-    let b = budget();
-    let end = must("cancel", transport.cancel(limit(b)));
-    let anchor = end.max(must("now", transport.now()));
-    let (from, idle, delivery) = window(anchor);
-    must("idle", transport.idle(from, idle, limit(b)));
-    must("drain", transport.drain(delivery, limit(b)));
-}
-
-fn raw_read(transport: &mut Transport<EspUart<'_>>, node: Address, register: u8) -> u32 {
-    let frame = read_request(node, must("register", RegisterAddress::new(register)));
-    let b = budget();
-    must("arm", transport.arm_rx(limit(b)));
-    must("write request", transport.write_all(&frame, limit(b)));
-    let end = must("complete", transport.tx_complete(limit(b)));
-    let (from, idle, delivery) = window(end);
-    let mut reply = [0; 8];
-    must(
-        "transcript",
-        transport.transcript(&frame, &mut reply, from, idle, delivery, limit(b)),
-    );
-    require(
-        "reply syntax/crc",
-        reply[0] == 5 && reply[1] == 0xff && reply[2] == register && crc8(&reply[..7]) == reply[7],
-    );
-    u32::from_be_bytes([reply[3], reply[4], reply[5], reply[6]])
-}
-
-fn raw_counters(transport: &mut Transport<EspUart<'_>>, addresses: [Address; 2]) -> [u32; 2] {
-    addresses.map(|a| {
-        let pins = raw_read(transport, a, 6);
-        require(
-            "raw IOIN inhibited/address",
-            pins >> 24 == 0x21
-                && pins & 1 == 1
-                && pins & 0x180 == 0
-                && (pins >> 2) & 3 == u32::from(a.get()),
-        );
-        let counter = raw_read(transport, a, 2);
-        require("IFCNT word", counter <= 255);
-        println!("RAW node={} IOIN={:08x} IFCNT={}", a.get(), pins, counter);
-        counter
-    })
 }
 
 fn check_pins(ioin: Ioin, address: Address) {
@@ -211,66 +101,7 @@ fn main() -> ! {
     ];
     let mut transport = Transport::new(adapter);
 
-    // Node 2 must be confirmed absent in the authorization.
-    let absent = read_request(
-        must("node2", Address::new(2)),
-        must("IOIN", RegisterAddress::new(6)),
-    );
-    let baseline = raw_counters(&mut transport, addresses);
-    let b = budget();
-    must("absent arm", transport.arm_rx(limit(b)));
-    must("absent write", transport.write_all(&absent, limit(b)));
-    let end = must("absent TX", transport.tx_complete(limit(b)));
-    let (from, idle, delivery) = window(end);
-    let result = transport.transcript(&absent, &mut [0; 8], from, idle, delivery, limit(b));
-    require(
-        "absent echo only",
-        matches!(
-            result,
-            Err(Error::TranscriptLength {
-                expected: 12,
-                received: 4
-            })
-        ),
-    );
-    recover(&mut transport);
-    require(
-        "absent IFCNT",
-        raw_counters(&mut transport, addresses) == baseline,
-    );
-    println!("T04_ABSENT PASS");
-
-    // Exclusive injector after validated, clean raw read epochs.
-    let mut adapter = transport.into_inner();
-    let (count, faults) = must(
-        "overflow injection",
-        adapter.qualification_overflow(budget()),
-    );
-    println!(
-        "T06_INJECTED batches=17 bytes=136 count={} faults={:?}",
-        count, faults
-    );
-    require("real overflow latch", faults.overflow);
-    let mut transport = Transport::new(adapter);
-    recover(&mut transport);
-    let adapter = transport.into_inner();
-    let (count, after) = adapter.qualification_rx();
-    println!(
-        "T06_DRAIN count={} flags={:?} recorded={:?}",
-        count,
-        after,
-        adapter.recovery_faults()
-    );
-    require(
-        "drain clean",
-        count == 0 && !after.any() && adapter.recovery_faults().is_some_and(|f| f.overflow),
-    );
-    let mut transport = Transport::new(adapter);
-    require(
-        "overflow IFCNT unchanged",
-        raw_counters(&mut transport, addresses) == baseline,
-    );
-    println!("T06 PASS");
+    check_absent(&mut transport, addresses);
 
     let mut bus = must(
         "bus",

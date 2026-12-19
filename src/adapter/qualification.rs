@@ -9,7 +9,7 @@ use crate::{
 
 #[path = "qualification_model.rs"]
 mod model;
-use model::DelayGate;
+use model::{DelayGate, OVERFLOW_BATCHES, OVERFLOW_FRAME};
 pub use model::Histogram;
 
 #[derive(Clone, Copy, Debug)]
@@ -275,7 +275,8 @@ impl<'d> EspUart<'d> {
         Ok(())
     }
 
-    /// Fixed 17 x 8 zero bytes, never reads RX or clears RX flags.
+    /// Fixed 34 IOIN read requests to independently confirmed absent node 2.
+    /// Never reads RX or clears RX flags. Qualification only; no retries.
     /// Each batch uses the same TX proof state and conservative drain bound.
     /// The caller must next run Transport::cancel/idle/drain, never normalize.
     pub fn qualification_overflow(
@@ -293,7 +294,12 @@ impl<'d> EspUart<'d> {
         self.phase = Phase::Failed;
         let mut remaining = budget.total_polls;
         let mut previous = Self::clock();
-        for _ in 0..17 {
+        let gap = self
+            .bounds
+            .timing
+            .recovery_window()
+            .ok_or(EspError::Clock)?;
+        for _ in 0..OVERFLOW_BATCHES {
             if !self.tx.is_idle() || !self.port.tx_idle() || Self::clock() >= budget.deadline {
                 return Err(EspError::StaleTx);
             }
@@ -309,18 +315,18 @@ impl<'d> EspUart<'d> {
             if start < previous || start >= budget.deadline {
                 return Err(EspError::Clock);
             }
-            let result = self.port.hal.write(&[0; 8]);
+            let result = self.port.hal.write(&OVERFLOW_FRAME);
             let finish = Self::clock();
             self.tx
                 .record(
                     start,
                     finish,
-                    8,
+                    OVERFLOW_FRAME.len(),
                     result.as_ref().ok().copied(),
                     self.bounds.master_bit_min,
                 )
                 .map_err(Self::proof_error)?;
-            if result.map_err(EspError::Tx)? != 8 {
+            if result.map_err(EspError::Tx)? != OVERFLOW_FRAME.len() {
                 return Err(EspError::PartialTx);
             }
             let mut stopped = false;
@@ -354,11 +360,30 @@ impl<'d> EspUart<'d> {
             if !stopped {
                 return Err(EspError::InitializationBudget);
             }
-        }
-        // Allow already in-flight RX publication, then record actual latch.
-        wait_checked(self.bounds.timing.delivery)?;
-        if Self::clock() >= budget.deadline {
-            return Err(EspError::InitializationBudget);
+            // Separate valid packet epochs; include the possible response,
+            // release and RX publication windows, without consuming RX.
+            let through = previous.checked_add(gap).ok_or(EspError::Clock)?;
+            let mut spaced = false;
+            for _ in 0..budget.stage_polls {
+                remaining = remaining
+                    .checked_sub(1)
+                    .ok_or(EspError::InitializationBudget)?;
+                let now = Self::clock();
+                if now < previous || now >= budget.deadline {
+                    return Err(EspError::Clock);
+                }
+                if !self.monitor.is_high() {
+                    return Err(EspError::State);
+                }
+                previous = now;
+                if now >= through {
+                    spaced = true;
+                    break;
+                }
+            }
+            if !spaced {
+                return Err(EspError::InitializationBudget);
+            }
         }
         Ok(self.port.qualification_rx())
     }
