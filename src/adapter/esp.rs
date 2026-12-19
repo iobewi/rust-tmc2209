@@ -14,7 +14,7 @@ use super::{
     echo_capture::{snapshot_valid, Capture, Plan},
     request::{visibility_valid, Request},
 };
-use crate::transport::{EchoEvent, Progress, TailEvent, Tick, Timing, TranscriptEvent, Uart};
+use crate::transport::{Echo, EchoEvent, Progress, TailEvent, Tick, Timing, TranscriptEvent, Uart};
 
 /// All values are microseconds. The adapter has no qualified default bounds.
 /// The application must establish these bounds for its exact hardware,
@@ -102,8 +102,8 @@ pub struct EspUart<'d> {
 
 impl<'d> EspUart<'d> {
     /// Requires external initial quiescence, exclusive ownership and
-    /// independently justified bounds. The user must pass the same Timing
-    /// to Bus::new, with Echo::Present.
+    /// independently justified bounds. Bus::new checks the supplied Timing
+    /// and Echo::Present against this adapter's fixed profile.
     pub fn new(
         uart: HalUart<'d, Blocking>,
         monitor: Input<'d>,
@@ -291,6 +291,15 @@ impl<'d> EspUart<'d> {
 
 impl Uart for EspUart<'_> {
     type Error = EspError;
+
+    fn configuration(&self) -> Option<(Timing, Echo)> {
+        let echo = if self.transcript {
+            Echo::Transcript
+        } else {
+            Echo::Present
+        };
+        Some((self.bounds.timing, echo))
+    }
 
     fn now(&mut self) -> Tick {
         Self::clock()
