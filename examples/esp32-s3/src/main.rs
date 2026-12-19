@@ -6,9 +6,9 @@ use core::panic::PanicInfo;
 use esp_hal::{
     gpio::{Event, Input, InputConfig, Level, Output, OutputConfig, Pull},
     time::Instant,
-    uart::{Config, Uart, UartInterrupt},
 };
 use esp_println::println;
+use rust_tmc2209::adapter::esp::{EspPort, EspProbe, ProbeFrame};
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -47,22 +47,6 @@ fn now() -> u64 {
     Instant::now().duration_since_epoch().as_micros()
 }
 
-fn read_request(address: u8) -> [u8; 4] {
-    let mut frame = [5u8, address, 6, 0];
-    let mut crc = 0u8;
-    for byte in &frame[..3] {
-        for bit in 0..8 {
-            let feedback = ((crc >> 7) ^ (byte >> bit)) & 1;
-            crc <<= 1;
-            if feedback != 0 {
-                crc ^= 7;
-            }
-        }
-    }
-    frame[3] = crc;
-    frame
-}
-
 #[esp_hal::main]
 fn main() -> ! {
     let p = esp_hal::init(esp_hal::Config::default());
@@ -78,8 +62,8 @@ fn main() -> ! {
     let mut marker = Output::new(p.GPIO18, Level::Low, OutputConfig::default());
     let monitor_config = InputConfig::default().with_pull(Pull::None);
     let mut monitor = Input::new(p.GPIO17, monitor_config).into_flex();
-    let mut uart = match Uart::new(p.UART1, Config::default().with_baudrate(BAUD)) {
-        Ok(uart) => uart.with_tx(p.GPIO9).with_rx(p.GPIO8),
+    let mut uart = match EspPort::new(p.UART1, BAUD, p.GPIO9, p.GPIO8) {
+        Ok(port) => EspProbe::new(port),
         Err(error) => {
             println!("UART_INIT_ERROR: {:?}", error);
             halt();
@@ -92,25 +76,23 @@ fn main() -> ! {
     );
 
     // Two fixed frames for detached loopback, or one IOIN read per slave.
-    let left_request = read_request(0);
-    let right_request = read_request(1);
-    let pattern = [0x55, 0xaa, 0x00, 0xff, 0x81, 0x7e, 0x35, 0xca];
-    let frames: [&[u8]; 2] = if TMC_READ {
-        [&left_request, &right_request]
+    let frames = if TMC_READ {
+        [ProbeFrame::Ioin0, ProbeFrame::Ioin1]
     } else {
-        [&pattern[..4], &pattern]
+        [ProbeFrame::Loopback4, ProbeFrame::Loopback8]
     };
 
     for (index, frame) in frames.into_iter().enumerate() {
-        println!("REQUEST index={} bytes={:02x?}", index, frame);
+        let wire = frame.bytes();
+        println!("REQUEST index={} bytes={:02x?}", index, wire);
         let mut bytes = [0u8; 32];
         let mut timestamps = [0u64; 32];
         let mut count = 0usize;
         let mut done = None;
         let mut rx_error = None;
         let mut full = false;
-        let mut stale = [0u8; 128];
-        match uart.read_buffered(&mut stale) {
+        // A stale RX byte or sticky fault prevents any probe transmission.
+        match uart.pending_rx() {
             Ok(0) => {}
             Ok(count) => {
                 println!("PRECONDITION_FAILED rx={}", count);
@@ -125,8 +107,8 @@ fn main() -> ! {
             println!("PRECONDITION_TX_NOT_READY");
             break;
         }
-        uart.clear_interrupts(UartInterrupt::TxDone.into());
-        if uart.interrupts().contains(UartInterrupt::TxDone) {
+        uart.clear_tx_done();
+        if uart.tx_done() {
             println!("STALE_TX_DONE");
             break;
         }
@@ -139,7 +121,7 @@ fn main() -> ! {
         }
         let start = now();
         marker.set_high();
-        let accepted = uart.write(frame);
+        let accepted = uart.submit(frame);
         let submitted = now();
         let accepted = match accepted {
             Ok(count) => count,
@@ -149,7 +131,7 @@ fn main() -> ! {
                 break;
             }
         };
-        if accepted != frame.len() {
+        if accepted != wire.len() {
             marker.set_low();
             println!("PARTIAL_TX accepted={}", accepted);
             break;
@@ -165,7 +147,7 @@ fn main() -> ! {
             if submitted.saturating_add(INJECT_DELAY_US) > t {
                 continue;
             }
-            if done.is_none() && uart.interrupts().contains(UartInterrupt::TxDone) {
+            if done.is_none() && uart.tx_done() {
                 done = Some(now());
                 marker.set_low();
             }
@@ -173,7 +155,7 @@ fn main() -> ! {
                 full = true;
                 break;
             }
-            match uart.read_buffered(&mut bytes[count..count + 1]) {
+            match uart.read_clean_snapshot(&mut bytes[count..count + 1]) {
                 Ok(0) => {}
                 Ok(1) => {
                     timestamps[count] = now();
@@ -190,11 +172,22 @@ fn main() -> ! {
             }
         }
         marker.set_low();
+        if rx_error.is_none() {
+            // Detect a sticky error raised after the last byte snapshot.
+            match uart.pending_rx() {
+                Ok(0) => {}
+                Ok(pending) => {
+                    println!("RX_PENDING_AFTER_CAPTURE count={}", pending);
+                    full = true;
+                }
+                Err(error) => rx_error = Some(error),
+            }
+        }
         let ended = now();
         let edge = monitor.is_interrupt_set() || !monitor.is_listening();
         println!(
             "FRAME len={} start={} submitted={} done={:?} end={} rx={} error={:?} full={} edge={}",
-            frame.len(),
+            wire.len(),
             start,
             submitted,
             done,
@@ -204,11 +197,15 @@ fn main() -> ! {
             full,
             edge
         );
-        for i in 0..count {
-            println!(
-                "RX index={} byte={:02x} observed_us={}",
-                i, bytes[i], timestamps[i]
-            );
+        if rx_error.is_none() {
+            for i in 0..count {
+                println!(
+                    "RX index={} byte={:02x} observed_us={}",
+                    i, bytes[i], timestamps[i]
+                );
+            }
+        } else {
+            println!("RX_INVALIDATED; captured bytes not published");
         }
         if done.is_none() || rx_error.is_some() || full || ended.saturating_sub(start) < CAPTURE_US
         {

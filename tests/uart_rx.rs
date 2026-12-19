@@ -197,3 +197,78 @@ fn new_fault_or_stuck_flag_does_not_close() {
     );
     assert_eq!(model.clears, 1);
 }
+
+#[test]
+fn bus_recovery_boundary_requires_delivery_once_and_gpio_guard() {
+    use rust_tmc2209::transport::Timing;
+    for bit in [53, 18, 9, 5, 3] {
+        let timing = Timing {
+            bit,
+            gaps: 5,
+            margin: 3,
+            delivery: 5,
+        };
+        let end = 100;
+        let recovery = end + timing.recovery_window().unwrap();
+        let idle_end = recovery - timing.delivery;
+        let wire = end + timing.wire_window().unwrap();
+        assert!(wire < idle_end);
+        assert_eq!(
+            rx::drain_ready(recovery, idle_end, timing.delivery, 2, recovery),
+            Ok(true)
+        );
+        assert_eq!(
+            rx::drain_ready(recovery, idle_end, timing.delivery, 8, recovery),
+            Ok(false)
+        );
+        assert_eq!(
+            rx::drain_ready(recovery - 1, idle_end, timing.delivery, 2, recovery),
+            Ok(false)
+        );
+        assert_eq!(
+            rx::drain_ready(idle_end + 8, idle_end, timing.delivery, 8, recovery),
+            Ok(true)
+        );
+        for wrong in [recovery - 1, recovery + 1, recovery + timing.delivery] {
+            assert_eq!(
+                rx::drain_ready(recovery, idle_end, timing.delivery, 2, wrong),
+                Err(rx::DrainBoundaryError::State)
+            );
+        }
+    }
+}
+
+#[test]
+fn drain_boundary_overflow_fails_closed() {
+    assert_eq!(
+        rx::drain_ready(u64::MAX, u64::MAX, 1, 0, u64::MAX),
+        Err(rx::DrainBoundaryError::Clock)
+    );
+    assert_eq!(
+        rx::drain_ready(u64::MAX, u64::MAX - 1, 1, 2, u64::MAX),
+        Err(rx::DrainBoundaryError::Clock)
+    );
+}
+
+#[path = "../src/adapter/probe_frame.rs"]
+mod probe_frame;
+
+#[test]
+fn diagnostic_probe_retains_only_the_four_historical_frames() {
+    use probe_frame::ProbeFrame;
+    use rust_tmc2209::{address::Address, datagram};
+    let register = datagram::RegisterAddress::new(6).unwrap();
+    assert_eq!(
+        ProbeFrame::Ioin0.bytes(),
+        &datagram::read_request(Address::new(0).unwrap(), register)
+    );
+    assert_eq!(
+        ProbeFrame::Ioin1.bytes(),
+        &datagram::read_request(Address::new(1).unwrap(), register)
+    );
+    assert_eq!(ProbeFrame::Loopback4.bytes(), &[0x55, 0xaa, 0, 0xff]);
+    assert_eq!(
+        ProbeFrame::Loopback8.bytes(),
+        &[0x55, 0xaa, 0, 0xff, 0x81, 0x7e, 0x35, 0xca]
+    );
+}

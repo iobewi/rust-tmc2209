@@ -13,7 +13,10 @@ use esp_hal::{
     Blocking,
 };
 
-pub use super::rx::{RxError, RxFaults};
+pub use super::{
+    probe_frame::ProbeFrame,
+    rx::{RxError, RxFaults},
+};
 
 use super::{
     echo_capture::{snapshot_valid, Capture, Plan},
@@ -172,6 +175,50 @@ impl RxIo for EspPort<'_> {
             }
             w
         });
+    }
+}
+
+/// Exclusive diagnostic owner for the historical inhibited raw UART probe.
+/// Not a transport adapter: no arbitrary writes, recovery, RX flag clear,
+/// or physical TX-completion claim. Loopback requires disconnected nodes.
+pub struct EspProbe<'d> {
+    port: EspPort<'d>,
+}
+
+impl<'d> EspProbe<'d> {
+    pub const fn new(port: EspPort<'d>) -> Self {
+        Self { port }
+    }
+
+    pub fn pending_rx(&self) -> Result<usize, RxError> {
+        self.port.pending_rx()
+    }
+
+    pub fn read_clean_snapshot(&mut self, buffer: &mut [u8]) -> Result<usize, RxError> {
+        self.port.read_clean_snapshot(buffer)
+    }
+
+    /// Legacy HAL readiness observation for the raw probe, not the C3 proof.
+    pub fn write_ready(&self) -> bool {
+        self.port.hal.write_ready()
+    }
+
+    pub fn clear_tx_done(&mut self) {
+        self.port.hal.clear_interrupts(UartInterrupt::TxDone.into());
+    }
+
+    /// Raw historical completion observation, not physical completion proof.
+    pub fn tx_done(&self) -> bool {
+        self.port.hal.interrupts().contains(UartInterrupt::TxDone)
+    }
+
+    /// Submit only one of the four historical probe patterns. HAL TX behavior
+    /// is unchanged; caller must inhibit motion and check write_ready first.
+    pub fn submit(&mut self, frame: ProbeFrame) -> Result<usize, TxError> {
+        if !self.write_ready() {
+            return Ok(0);
+        }
+        self.port.hal.write(frame.bytes())
     }
 }
 
@@ -751,11 +798,18 @@ impl Uart for EspUart<'_> {
         if !self.idle_armed || self.activity() {
             return Err(EspError::IdleUnproven);
         }
-        if Self::add(idle_through, self.bounds.timing.delivery)? != through {
-            return Err(EspError::State);
-        }
-        let now = Self::clock();
-        if now < through || now < Self::add(idle_through, self.bounds.gpio_guard)? {
+        let ready = rx::drain_ready(
+            Self::clock(),
+            idle_through,
+            self.bounds.timing.delivery,
+            self.bounds.gpio_guard,
+            through,
+        )
+        .map_err(|error| match error {
+            rx::DrainBoundaryError::State => EspError::State,
+            rx::DrainBoundaryError::Clock => EspError::Clock,
+        })?;
+        if !ready {
             return Ok(Progress::Pending);
         }
         match self.drain_quiet() {

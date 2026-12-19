@@ -100,3 +100,30 @@ pub(crate) fn close(io: &mut impl RxIo, expected: RxFaults) -> Result<(), RxErro
     }
     Ok(())
 }
+
+/// Checked absolute boundary shared by motor recovery and the host model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DrainBoundaryError {
+    State,
+    Clock,
+}
+
+pub(crate) fn drain_ready(
+    now: u64,
+    idle_through: u64,
+    delivery: u64,
+    gpio_guard: u64,
+    through: u64,
+) -> Result<bool, DrainBoundaryError> {
+    if idle_through
+        .checked_add(delivery)
+        .ok_or(DrainBoundaryError::Clock)?
+        != through
+    {
+        return Err(DrainBoundaryError::State);
+    }
+    let guard_through = idle_through
+        .checked_add(gpio_guard)
+        .ok_or(DrainBoundaryError::Clock)?;
+    Ok(now >= through.max(guard_through))
+}
