@@ -85,7 +85,10 @@ fn main() -> ! {
     }
     let mut transport = Transport::new(adapter);
     recover(&mut transport, Some(&telemetry));
-    let trace = must("overflow trace", telemetry.overflow_trace().ok_or("missing"));
+    let trace = must(
+        "overflow trace",
+        telemetry.overflow_trace().ok_or("missing"),
+    );
     require(
         "reset evidence",
         trace.before_drain.is_some_and(|s| s.faults.overflow)

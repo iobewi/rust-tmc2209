@@ -228,7 +228,10 @@ impl RxResetIo for EspPort<'_> {
     }
 
     fn request_update(&mut self) {
-        self.info.regs().id().modify(|_, w| w.reg_update().set_bit());
+        self.info
+            .regs()
+            .id()
+            .modify(|_, w| w.reg_update().set_bit());
     }
 }
 
