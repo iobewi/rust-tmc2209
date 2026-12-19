@@ -143,6 +143,18 @@ impl Uart for Adapter {
         Ok(Progress::Complete(self.end))
     }
 
+    fn try_finish_rx(
+        &mut self,
+        through: Tick,
+    ) -> Result<rust_tmc2209::transport::TailEvent, Self::Error> {
+        use rust_tmc2209::transport::TailEvent;
+        if self.offset < self.reply.len() {
+            return Ok(TailEvent::Byte(self.reply[self.offset]));
+        }
+        self.now = self.now.max(through);
+        Ok(TailEvent::Empty)
+    }
+
     fn try_drain(&mut self, through: Tick) -> Result<Progress<()>, Self::Error> {
         self.now = self.now.max(through);
         self.offset = 8;

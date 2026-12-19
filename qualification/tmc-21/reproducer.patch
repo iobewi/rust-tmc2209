@@ -1,0 +1,132 @@
+diff --git a/src/bus.rs b/src/bus.rs
+index c7f0a73..16e048c 100644
+--- a/src/bus.rs
++++ b/src/bus.rs
+@@ -1155,0 +1156,5 @@ mod verified_tests {
++        extra: Option<(u8, usize)>,
++        extra_left: usize,
++        echo_pos: usize,
++        cancel_delay: Tick,
++        strict_idle: bool,
+@@ -1181,0 +1187,5 @@ mod verified_tests {
++                extra: None,
++                extra_left: 0,
++                echo_pos: 0,
++                cancel_delay: 0,
++                strict_idle: false,
+@@ -1205,0 +1216,2 @@ mod verified_tests {
++            self.echo_pos = 0;
++            self.extra_left = self.extra.filter(|(reg, _)| *reg == bytes[2]).map_or(0, |(_, n)| n);
+@@ -1270,0 +1283,5 @@ mod verified_tests {
++                if self.extra_left != 0 {
++                    self.extra_left -= 1;
++                    bytes[0] = 0xaa;
++                    return Ok(1);
++                }
+@@ -1278,0 +1296,10 @@ mod verified_tests {
++        fn try_echo(&mut self) -> Result<crate::transport::EchoEvent, Self::Error> {
++            use crate::transport::EchoEvent;
++            if let Some(&byte) = self.last_request.get(self.echo_pos) {
++                self.echo_pos += 1;
++                Ok(EchoEvent::Byte(byte))
++            } else {
++                Ok(EchoEvent::End)
++            }
++        }
++
+@@ -1320,0 +1348 @@ mod verified_tests {
++            self.time += self.cancel_delay;
+@@ -1326,0 +1355 @@ mod verified_tests {
++            self.extra_left = 0;
+@@ -1330 +1359,4 @@ mod verified_tests {
+-        fn try_idle(&mut self, _from: Tick, through: Tick) -> Result<Progress<()>, Self::Error> {
++        fn try_idle(&mut self, from: Tick, through: Tick) -> Result<Progress<()>, Self::Error> {
++            if self.strict_idle && self.time >= from {
++                return Err(());
++            }
+@@ -1358,0 +1391,65 @@ mod verified_tests {
++    #[test]
++    fn tmc21_surplus_absent() {
++        tmc21_surplus(Echo::Absent);
++    }
++
++    #[test]
++    fn tmc21_surplus_present() {
++        tmc21_surplus(Echo::Present);
++    }
++
++    fn tmc21_surplus(echo: Echo) {
++        for count in [1, 3] {
++            let mut bus = make(Model {
++                extra: Some((0x06, count)),
++                ..Model::default()
++            });
++            bus.echo = echo;
++            bus.initialize(budget()).unwrap();
++            assert!(bus.read::<Ioin>(Address::new(0).unwrap(), budget()).is_err());
++            assert_eq!(bus.state(), State::Recovering);
++        }
++    }
++
++    #[test]
++    fn tmc21_surplus_write_uncertain() {
++        for echo in [Echo::Absent, Echo::Present] {
++            let mut bus = make(Model {
++                extra: Some((0x80, 1)),
++                ..Model::default()
++            });
++            bus.echo = echo;
++            bus.initialize(budget()).unwrap();
++            let address = Address::new(0).unwrap();
++            assert!(matches!(
++                bus.write(address, Gconf::from_write(0x101).unwrap(), budget()),
++                Err(BusError::UncertainWrite(_))
++            ));
++            assert_eq!(bus.shadow(address, 0).unwrap().accepted, None);
++            bus.recover(budget()).unwrap();
++            let model = bus.transport.into_inner();
++            assert_eq!(model.frames.iter().filter(|frame| frame.1 == 0x80).count(), 1);
++        }
++    }
++
++    #[test]
++    fn tmc21_late_cancel() {
++        for echo in [Echo::Absent, Echo::Present, Echo::Transcript] {
++            let mut bus = make(Model {
++                cancel_delay: 1000,
++                strict_idle: true,
++                ..Model::default()
++            });
++            bus.echo = echo;
++            bus.initialize(budget()).unwrap();
++            let mut expired = budget();
++            expired.deadline = 1;
++            assert!(bus.read::<Ioin>(Address::new(0).unwrap(), expired).is_err());
++            assert_eq!(bus.state(), State::Recovering);
++            bus.recover(budget()).unwrap();
++            assert_eq!(bus.state(), State::Uninitialized);
++            bus.initialize(budget()).unwrap();
++            assert!(bus.read::<Ioin>(Address::new(0).unwrap(), budget()).is_ok());
++        }
++    }
++
+diff --git a/tests/transport.rs b/tests/transport.rs
+index 979d2c0..7ae65ac 100644
+--- a/tests/transport.rs
++++ b/tests/transport.rs
+@@ -20,0 +21 @@ struct Fake {
++    clock: std::collections::VecDeque<Tick>,
+@@ -27 +28 @@ impl Uart for Fake {
+-        self.time
++        self.clock.pop_front().unwrap_or(self.time)
+@@ -423,0 +425,10 @@ fn transcript_never_accepts_early_unsupported_or_unbounded_completion() {
++
++#[test]
++fn tmc21_clock_between_primitives() {
++    let mut transport = Transport::new(Fake {
++        clock: [10, 10, 10, 9, 9, 9].into(),
++        ..Fake::default()
++    });
++    transport.arm_rx(limit()).unwrap();
++    assert_eq!(transport.arm_rx(limit()), Err(Error::ClockRegression));
++}

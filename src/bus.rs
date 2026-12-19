@@ -753,7 +753,12 @@ impl<U: Uart> Bus<U> {
         Ok((wire, delivery, recovery))
     }
 
-    fn guard(&mut self, end: Tick, session: &mut Session) -> Result<(), BusError<U::Error>> {
+    fn guard(
+        &mut self,
+        end: Tick,
+        session: &mut Session,
+        recovering: bool,
+    ) -> Result<(), BusError<U::Error>> {
         let (wire, _, recovery) = self.windows(end)?;
         let idle_end = recovery
             .checked_sub(self.timing.delivery)
@@ -763,9 +768,12 @@ impl<U: Uart> Bus<U> {
             .idle(wire, idle_end, limit)
             .map_err(Self::transport_error)?;
         let limit = session.limit(session.budget.deadline)?;
-        self.transport
-            .drain(recovery, limit)
-            .map_err(Self::transport_error)
+        if recovering {
+            self.transport.drain(recovery, limit)
+        } else {
+            self.transport.finish_rx(recovery, limit)
+        }
+        .map_err(Self::transport_error)
     }
 
     // Private raw exchange; no production caller can issue arbitrary traffic.
@@ -850,7 +858,7 @@ impl<U: Uart> Bus<U> {
         } else {
             None
         };
-        self.guard(end, session)?;
+        self.guard(end, session, false)?;
         Ok(value)
     }
 
@@ -876,7 +884,10 @@ impl<U: Uart> Bus<U> {
             .transport
             .cancel(limit)
             .map_err(Self::transport_error)?;
-        self.guard(end, session)
+        // Cancellation proves TX has stopped, not that an old idle interval
+        // was observed. Anchor a new guard at the checked current time.
+        let now = self.transport.now().map_err(Self::transport_error)?;
+        self.guard(end.max(now), session, true)
     }
 
     #[cfg(test)]
@@ -967,6 +978,18 @@ mod tests {
         fn try_cancel(&mut self) -> Result<Progress<Tick>, Self::Error> {
             self.blocked = false;
             Ok(Progress::Complete(self.end))
+        }
+
+        fn try_finish_rx(
+            &mut self,
+            through: Tick,
+        ) -> Result<crate::transport::TailEvent, Self::Error> {
+            use crate::transport::TailEvent;
+            if let Some(&byte) = self.rx.get(self.offset) {
+                return Ok(TailEvent::Byte(byte));
+            }
+            self.try_drain(through)?;
+            Ok(TailEvent::Empty)
         }
 
         fn try_drain(&mut self, through: Tick) -> Result<Progress<()>, Self::Error> {
@@ -1151,8 +1174,20 @@ mod verified_tests {
         reset_earlier_on_node1: bool,
         tx_fault: Option<bool>,
         diagnostic_fault: Option<(u8, bool)>,
+        truncate: bool,
         last_request: Vec<u8>,
         transcript_fault: Option<(u8, u8)>,
+        extra: Option<(u8, usize)>,
+        extra_left: usize,
+        echo_pos: usize,
+        cancel_delay: Tick,
+        cancel_pending: u32,
+        cancel_never: bool,
+        cancellation_started: bool,
+        cancel_completed: bool,
+        recovery_idle: usize,
+        recovery_drain: usize,
+        strict_idle: bool,
     }
 
     impl Default for Model {
@@ -1177,8 +1212,20 @@ mod verified_tests {
                 reset_earlier_on_node1: false,
                 tx_fault: None,
                 diagnostic_fault: None,
+                truncate: false,
                 last_request: Vec::new(),
                 transcript_fault: None,
+                extra: None,
+                extra_left: 0,
+                echo_pos: 0,
+                cancel_delay: 0,
+                cancel_pending: 0,
+                cancel_never: false,
+                cancellation_started: false,
+                cancel_completed: false,
+                recovery_idle: 0,
+                recovery_drain: 0,
+                strict_idle: false,
             }
         }
     }
@@ -1192,6 +1239,8 @@ mod verified_tests {
 
         fn arm_rx(&mut self) -> Result<(), Self::Error> {
             self.offset = 8;
+            self.cancellation_started = false;
+            self.cancel_completed = false;
             Ok(())
         }
 
@@ -1203,6 +1252,11 @@ mod verified_tests {
                 self.target_seen = true;
             }
             self.last_request = bytes.to_vec();
+            self.echo_pos = 0;
+            self.extra_left = self
+                .extra
+                .filter(|(reg, _)| *reg == bytes[2])
+                .map_or(0, |(_, n)| n);
             let node = usize::from(bytes[1]);
             let register = bytes[2] & 0x7f;
             let index = usize::from(register);
@@ -1267,13 +1321,29 @@ mod verified_tests {
         }
 
         fn try_read(&mut self, bytes: &mut [u8]) -> Result<usize, Self::Error> {
-            if self.offset == 8 {
+            if self.offset == 8 || (self.truncate && self.last_request[2] == 6 && self.offset == 7)
+            {
+                if self.extra_left != 0 {
+                    self.extra_left -= 1;
+                    bytes[0] = 0xaa;
+                    return Ok(1);
+                }
                 self.time += 1;
                 return Ok(0);
             }
             bytes[0] = self.rx[self.offset];
             self.offset += 1;
             Ok(1)
+        }
+
+        fn try_echo(&mut self) -> Result<crate::transport::EchoEvent, Self::Error> {
+            use crate::transport::EchoEvent;
+            if let Some(&byte) = self.last_request.get(self.echo_pos) {
+                self.echo_pos += 1;
+                Ok(EchoEvent::Byte(byte))
+            } else {
+                Ok(EchoEvent::End)
+            }
         }
 
         fn try_transcript(
@@ -1291,6 +1361,9 @@ mod verified_tests {
             if raw.len() == 4 {
                 raw.extend_from_slice(&self.rx);
             }
+            if self.truncate && self.last_request[2] == 6 {
+                raw.pop();
+            }
             if let Some((register, fault)) = self.transcript_fault {
                 if self.last_request[2] == register {
                     match fault {
@@ -1304,9 +1377,13 @@ mod verified_tests {
                             raw[last] ^= 1;
                         }
                         4 => return Err(()),
+                        5 => raw.extend_from_slice(&[0xaa, 0x55]),
                         _ => unreachable!(),
                     }
                 }
+            }
+            if raw.len() > bytes.len() {
+                return Err(());
             }
             bytes[..raw.len()].copy_from_slice(&raw);
             self.offset = 8;
@@ -1318,16 +1395,48 @@ mod verified_tests {
         }
 
         fn try_cancel(&mut self) -> Result<Progress<Tick>, Self::Error> {
+            self.cancellation_started = true;
+            self.time += self.cancel_delay;
+            if self.cancel_never || self.cancel_pending != 0 {
+                self.cancel_pending = self.cancel_pending.saturating_sub(1);
+                return Ok(Progress::Pending);
+            }
+            self.cancel_completed = true;
             Ok(Progress::Complete(self.end))
+        }
+
+        fn try_finish_rx(
+            &mut self,
+            through: Tick,
+        ) -> Result<crate::transport::TailEvent, Self::Error> {
+            use crate::transport::TailEvent;
+            if self.offset < self.rx.len() {
+                return Ok(TailEvent::Byte(self.rx[self.offset]));
+            }
+            if self.extra_left != 0 {
+                return Ok(TailEvent::Byte(0xaa));
+            }
+            self.time = self.time.max(through);
+            Ok(TailEvent::Empty)
         }
 
         fn try_drain(&mut self, through: Tick) -> Result<Progress<()>, Self::Error> {
             self.time = self.time.max(through);
             self.offset = 8;
+            self.extra_left = 0;
+            assert!(self.cancel_completed);
+            self.recovery_drain += 1;
             Ok(Progress::Complete(()))
         }
 
-        fn try_idle(&mut self, _from: Tick, through: Tick) -> Result<Progress<()>, Self::Error> {
+        fn try_idle(&mut self, from: Tick, through: Tick) -> Result<Progress<()>, Self::Error> {
+            if self.cancellation_started {
+                assert!(self.cancel_completed);
+                self.recovery_idle += 1;
+            }
+            if self.strict_idle && self.time >= from {
+                return Err(());
+            }
             self.time = self.time.max(through);
             Ok(Progress::Complete(()))
         }
@@ -1357,6 +1466,166 @@ mod verified_tests {
     }
 
     #[test]
+    fn tmc21_surplus_absent() {
+        tmc21_surplus(Echo::Absent);
+    }
+
+    #[test]
+    fn tmc21_surplus_present() {
+        tmc21_surplus(Echo::Present);
+    }
+
+    fn tmc21_surplus(echo: Echo) {
+        for count in [1, 3] {
+            let mut bus = make(Model {
+                extra: Some((0x06, count)),
+                ..Model::default()
+            });
+            bus.echo = echo;
+            bus.initialize(budget()).unwrap();
+            assert!(bus
+                .read::<Ioin>(Address::new(0).unwrap(), budget())
+                .is_err());
+            assert_eq!(bus.state(), State::Recovering);
+        }
+    }
+
+    #[test]
+    fn tmc21_surplus_write_uncertain() {
+        for echo in [Echo::Absent, Echo::Present] {
+            let mut bus = make(Model {
+                extra: Some((0x80, 1)),
+                ..Model::default()
+            });
+            bus.echo = echo;
+            bus.initialize(budget()).unwrap();
+            let address = Address::new(0).unwrap();
+            assert!(matches!(
+                bus.write(address, Gconf::from_write(0x101).unwrap(), budget()),
+                Err(BusError::UncertainWrite(_))
+            ));
+            assert_eq!(bus.shadow(address, 0).unwrap().accepted, None);
+            bus.recover(budget()).unwrap();
+            let model = bus.transport.into_inner();
+            assert_eq!(
+                model.frames.iter().filter(|frame| frame.1 == 0x80).count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn tmc21_late_cancel() {
+        for echo in [Echo::Absent, Echo::Present, Echo::Transcript] {
+            let mut bus = make(Model {
+                cancel_delay: 1000,
+                strict_idle: true,
+                ..Model::default()
+            });
+            bus.echo = echo;
+            bus.initialize(budget()).unwrap();
+            let mut expired = budget();
+            expired.deadline = 1;
+            assert!(bus.read::<Ioin>(Address::new(0).unwrap(), expired).is_err());
+            assert_eq!(bus.state(), State::Recovering);
+            bus.recover(budget()).unwrap();
+            assert_eq!(bus.state(), State::Uninitialized);
+            bus.initialize(budget()).unwrap();
+            assert!(bus.read::<Ioin>(Address::new(0).unwrap(), budget()).is_ok());
+        }
+    }
+
+    #[test]
+    fn tmc21_cancel_pending_and_recovery_budget() {
+        for echo in [Echo::Absent, Echo::Present, Echo::Transcript] {
+            for (never, short, expected) in [
+                (false, false, true),
+                (true, false, false),
+                (false, true, false),
+            ] {
+                let mut bus = make(Model {
+                    cancel_pending: 2,
+                    cancel_never: never,
+                    cancel_delay: 1,
+                    strict_idle: true,
+                    ..Model::default()
+                });
+                bus.echo = echo;
+                bus.initialize(budget()).unwrap();
+                // Expire within the outbound write, after accepting its bytes.
+                let now = bus.transport.now().unwrap();
+                let mut transaction = budget();
+                transaction.deadline = now + 20;
+                let address = Address::new(0).unwrap();
+                assert!(matches!(
+                    bus.read::<Ioin>(address, transaction),
+                    Err(BusError::Transport(Error::Deadline))
+                ));
+                let mut recovery = budget();
+                if short {
+                    recovery.deadline = now + 100;
+                }
+                let recovered = bus.recover(recovery);
+                if expected {
+                    assert_eq!(recovered, Ok(()));
+                    assert_eq!(bus.state(), State::Uninitialized);
+                    bus.initialize(budget()).unwrap();
+                    assert!(bus.read::<Ioin>(address, budget()).is_ok());
+                } else {
+                    assert!(matches!(
+                        recovered,
+                        Err(BusError::Transport(Error::Deadline | Error::PollBudget))
+                    ));
+                    assert_eq!(bus.state(), State::Faulted);
+                }
+                let model = bus.transport.into_inner();
+                assert_eq!(model.recovery_drain, usize::from(expected));
+                if never {
+                    assert_eq!(model.recovery_idle, 0);
+                    assert!(!model.cancel_completed);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tmc21_nominal_and_corrupt_reply() {
+        for echo in [Echo::Absent, Echo::Present, Echo::Transcript] {
+            let address = Address::new(0).unwrap();
+            let mut bus = make(Model::default());
+            bus.echo = echo;
+            bus.initialize(budget()).unwrap();
+            assert!(bus.read::<Ioin>(address, budget()).is_ok());
+            let mut bus = make(Model {
+                diagnostic_fault: Some((0x06, false)),
+                ..Model::default()
+            });
+            bus.echo = echo;
+            bus.initialize(budget()).unwrap();
+            assert!(matches!(
+                bus.read::<Ioin>(address, budget()),
+                Err(BusError::Decode(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn tmc21_truncated_reply() {
+        for echo in [Echo::Absent, Echo::Present, Echo::Transcript] {
+            let mut bus = make(Model {
+                truncate: true,
+                ..Model::default()
+            });
+            bus.echo = echo;
+            bus.initialize(budget()).unwrap();
+            assert!(bus
+                .read::<Ioin>(Address::new(0).unwrap(), budget())
+                .is_err());
+            assert_eq!(bus.state(), State::Recovering);
+        }
+    }
+
+    #[test]
     fn transcript_initializes_and_verifies_typed_write() {
         let mut bus = make(Model::default());
         bus.echo = Echo::Transcript;
@@ -1373,7 +1642,7 @@ mod verified_tests {
 
     #[test]
     fn transcript_rejects_malformed_reads_and_requires_recovery() {
-        for fault in 0..5 {
+        for fault in 0..6 {
             let mut bus = make(Model {
                 transcript_fault: Some((0x06, fault)),
                 ..Model::default()
@@ -1391,7 +1660,7 @@ mod verified_tests {
 
     #[test]
     fn transcript_write_failure_is_uncertain_and_never_replayed() {
-        for fault in [0, 1, 2, 4] {
+        for fault in [0, 1, 2, 4, 5] {
             let mut bus = make(Model {
                 transcript_fault: Some((0x80, fault)),
                 ..Model::default()
@@ -1407,6 +1676,8 @@ mod verified_tests {
             assert_eq!(bus.state(), State::Recovering);
             assert_eq!(bus.shadow(address, 0).unwrap().accepted, None);
             assert!(bus.write(address, value, budget()).is_err());
+            bus.recover(budget()).unwrap();
+            assert_eq!(bus.shadow(address, 0).unwrap().accepted, None);
             let model = bus.transport.into_inner();
             assert_eq!(
                 model.frames.iter().filter(|frame| frame.1 == 0x80).count(),

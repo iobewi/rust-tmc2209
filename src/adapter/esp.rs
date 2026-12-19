@@ -14,7 +14,7 @@ use super::{
     echo_capture::{snapshot_valid, Capture, Plan},
     request::{visibility_valid, Request},
 };
-use crate::transport::{EchoEvent, Progress, Tick, Timing, TranscriptEvent, Uart};
+use crate::transport::{EchoEvent, Progress, TailEvent, Tick, Timing, TranscriptEvent, Uart};
 
 /// All values are microseconds. The adapter has no qualified default bounds.
 /// The application must establish these bounds for its exact hardware,
@@ -469,9 +469,9 @@ impl Uart for EspUart<'_> {
             self.phase = Phase::Cancelled;
         }
         let result = self.poll_end()?;
-        if self.transcript && matches!(result, Progress::Complete(_)) {
-            // A transcript error may be detected only after its entire
-            // original guard has elapsed. Start a fresh conservative
+        if matches!(result, Progress::Complete(_)) {
+            // Any exchange error may be detected after its original guard
+            // has elapsed. Start a fresh conservative
             // recovery interval, never claim retrospective idle coverage.
             // poll_end has established that no queued TX remains.
             let end = Self::clock();
@@ -506,11 +506,27 @@ impl Uart for EspUart<'_> {
         Ok(Progress::Complete(()))
     }
 
+    fn try_finish_rx(&mut self, through: Tick) -> Result<TailEvent, Self::Error> {
+        if self.phase != Phase::Reading || self.active_tx || self.transcript {
+            return Err(EspError::State);
+        }
+        let reached = Self::clock() >= through;
+        let mut tail = [0; 1];
+        let count = self.uart.read_buffered(&mut tail).map_err(EspError::Rx)?;
+        if count != 0 {
+            self.phase = Phase::Failed;
+            return Ok(TailEvent::Byte(tail[0]));
+        }
+        if !reached {
+            return Ok(TailEvent::Pending);
+        }
+        self.reset_idle();
+        self.phase = Phase::Quiet;
+        Ok(TailEvent::Empty)
+    }
+
     fn try_drain(&mut self, through: Tick) -> Result<Progress<()>, Self::Error> {
-        if !matches!(self.phase, Phase::Reading | Phase::Cancelled)
-            || self.active_tx
-            || (self.transcript && self.phase != Phase::Cancelled)
-        {
+        if self.phase != Phase::Cancelled || self.active_tx {
             return Err(EspError::State);
         }
         // Establish the absolute delivery boundary before the final FIFO
