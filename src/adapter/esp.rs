@@ -614,8 +614,14 @@ impl Uart for EspUart<'_> {
             self.phase = Phase::Failed;
             return Err(EspError::StaleTx);
         }
+        #[cfg(feature = "uart-qualification")]
+        let previous = self.qualification.map(|_| self.port.tx_status());
         self.port.hal.clear_interrupts(UartInterrupt::TxDone.into());
         let status = self.port.tx_status();
+        #[cfg(feature = "uart-qualification")]
+        if let (Some(q), Some(previous)) = (self.qualification, previous) {
+            q.preflight(previous, status);
+        }
         if !status.idle {
             self.tx = TxState::Irrecoverable;
             self.phase = Phase::Failed;
@@ -646,13 +652,20 @@ impl Uart for EspUart<'_> {
         let start = Self::clock();
         let result = self.port.hal.write(bytes);
         #[cfg(feature = "uart-qualification")]
-        if delay {
-            qualification::wait_checked(60)?;
-        }
+        let delay_result = if delay {
+            qualification::wait_checked(60)
+        } else {
+            Ok(())
+        };
         let finish = Self::clock();
         #[cfg(feature = "uart-qualification")]
         if let Some(q) = self.qualification {
             q.submission(bytes, start, finish, result.as_ref().ok().copied(), delay);
+        }
+        #[cfg(feature = "uart-qualification")]
+        if let Err(error) = delay_result {
+            self.phase = Phase::Failed;
+            return Err(error);
         }
         let proven = match self.tx.record(
             start,

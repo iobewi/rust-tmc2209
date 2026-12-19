@@ -56,6 +56,10 @@ pub struct Report {
     pub bootstrap_calls: [u32; 2],
     pub other_writes: u32,
     pub delayed: Option<DelayRecord>,
+    pub preflight_count: u32,
+    pub preflight_previous_done: u32,
+    pub preflight_clean: u32,
+    pub nominal_completions: u32,
     pub nominal_first_done: Option<Observation>,
     pub nominal_last: Option<Observation>,
     pub cancel_first: Option<Observation>,
@@ -72,6 +76,10 @@ impl Report {
             bootstrap_calls: [0; 2],
             other_writes: 0,
             delayed: None,
+            preflight_count: 0,
+            preflight_previous_done: 0,
+            preflight_clean: 0,
+            nominal_completions: 0,
             nominal_first_done: None,
             nominal_last: None,
             cancel_first: None,
@@ -153,6 +161,17 @@ impl Telemetry {
         }
     }
 
+    pub(super) fn preflight(&self, previous: tx::Status, current: tx::Status) {
+        let mut r = self.report.borrow_mut();
+        r.preflight_count += 1;
+        if previous.done {
+            r.preflight_previous_done += 1;
+        }
+        if current.idle && !current.done {
+            r.preflight_clean += 1;
+        }
+    }
+
     pub(super) fn nominal(
         &self,
         before: Tick,
@@ -168,6 +187,9 @@ impl Telemetry {
         let observed = Observation::new(before, after, status, complete, result.is_err());
         if status.done && r.nominal_first_done.is_none() {
             r.nominal_first_done = Some(observed);
+        }
+        if complete.is_some() {
+            r.nominal_completions += 1;
         }
         r.nominal_last = Some(observed);
     }
@@ -313,17 +335,18 @@ impl<'d> EspUart<'d> {
                     return Err(EspError::Clock);
                 }
                 previous = after;
-                if let Progress::Complete(_) = self
-                    .tx
-                    .cancel(
-                        before,
-                        after,
-                        status,
-                        self.bounds.timing.bit,
-                        self.bounds.tx_guard,
-                    )
-                    .map_err(Self::proof_error)?
-                {
+                if matches!(
+                    self.tx
+                        .cancel(
+                            before,
+                            after,
+                            status,
+                            self.bounds.timing.bit,
+                            self.bounds.tx_guard,
+                        )
+                        .map_err(Self::proof_error)?,
+                    Progress::Complete(_)
+                ) {
                     stopped = true;
                     break;
                 }
