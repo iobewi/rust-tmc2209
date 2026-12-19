@@ -29,6 +29,10 @@ use crate::{
     transport::{Echo, EchoEvent, Progress, TailEvent, Tick, Timing, TranscriptEvent, Uart},
 };
 
+#[cfg(feature = "uart-qualification")]
+#[path = "qualification.rs"]
+pub mod qualification;
+
 /// All values are microseconds. The adapter has no qualified default bounds.
 /// The application must establish these bounds for its exact hardware,
 /// scheduler, clocks, interrupt ownership and UART configuration.
@@ -278,6 +282,8 @@ pub struct EspUart<'d> {
     idle_interval: Option<(Tick, Tick)>,
     idle_armed: bool,
     recovery_faults: Option<RxFaults>,
+    #[cfg(feature = "uart-qualification")]
+    qualification: Option<&'d qualification::Telemetry>,
 }
 
 impl<'d> EspUart<'d> {
@@ -337,6 +343,8 @@ impl<'d> EspUart<'d> {
             idle_interval: None,
             idle_armed: false,
             recovery_faults: None,
+            #[cfg(feature = "uart-qualification")]
+            qualification: None,
         })
     }
 
@@ -471,9 +479,15 @@ impl<'d> EspUart<'d> {
         let before = Self::clock();
         let status = self.port.tx_status();
         let after = Self::clock();
-        self.tx
+        let result = self
+            .tx
             .nominal(before, after, status, self.bounds.tx_guard)
-            .map_err(Self::proof_error)
+            .map_err(Self::proof_error);
+        #[cfg(feature = "uart-qualification")]
+        if let Some(q) = self.qualification {
+            q.nominal(before, after, status, &result);
+        }
+        result
     }
 
     // Capture while TX is in progress, then take the final snapshot in the
@@ -627,9 +641,19 @@ impl Uart for EspUart<'_> {
         // fixed configuration, HAL's full-FIFO wait cannot be entered.
         self.tx.begin().map_err(Self::proof_error)?;
         self.phase = Phase::Sending;
+        #[cfg(feature = "uart-qualification")]
+        let delay = self.qualification.is_some_and(|q| q.take_delay(bytes));
         let start = Self::clock();
         let result = self.port.hal.write(bytes);
+        #[cfg(feature = "uart-qualification")]
+        if delay {
+            qualification::wait_checked(60)?;
+        }
         let finish = Self::clock();
+        #[cfg(feature = "uart-qualification")]
+        if let Some(q) = self.qualification {
+            q.submission(bytes, start, finish, result.as_ref().ok().copied(), delay);
+        }
         let proven = match self.tx.record(
             start,
             finish,
@@ -788,13 +812,18 @@ impl Uart for EspUart<'_> {
         let after = Self::clock();
         // Always use the independent drain bound for a live or unproven
         // submission. The returned timestamp anchors a new recovery interval.
-        match self.tx.cancel(
+        let result = self.tx.cancel(
             before,
             after,
             status,
             self.bounds.timing.bit,
             self.bounds.tx_guard,
-        ) {
+        );
+        #[cfg(feature = "uart-qualification")]
+        if let Some(q) = self.qualification {
+            q.cancel(before, after, status, &result);
+        }
+        match result {
             Ok(progress) => Ok(progress),
             Err(error) => {
                 self.phase = Phase::RecoveryFailed;

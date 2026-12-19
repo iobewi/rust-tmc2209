@@ -30,6 +30,8 @@ use rust_tmc2209::{
 #[path = "../uart_profile.rs"]
 mod uart_profile;
 
+#[path = "../console_abort.rs"]
+mod console_abort;
 #[path = "../session_trace.rs"]
 mod session_trace;
 #[path = "../vibration_plan.rs"]
@@ -146,9 +148,7 @@ struct MotorPins<'d> {
 
 impl MotorPins<'_> {
     fn inhibit(&mut self) {
-        self.enn.set_high();
-        self.step.set_low();
-        self.dir.set_low();
+        console_abort::inhibit(&mut self.enn, &mut self.step, &mut self.dir);
     }
 }
 
@@ -220,10 +220,13 @@ type Console<'d> = EspPort<'d>;
 // Any RX activity once armed requests abort (send STOP followed by LF).
 // Non-consuming bounded status; RX fault also aborts. No TX from this port.
 fn check_abort(console: &mut Console<'_>) -> Result<(), MotionError> {
-    match console.pending_rx() {
-        Ok(0) => Ok(()),
-        Ok(_) => Err(MotionError::Abort),
-        Err(_) => Err(MotionError::Console),
+    match console_abort::check_abort(console) {
+        Ok(()) => Ok(()),
+        Err(console_abort::AbortSignal::Activity) => Err(MotionError::Abort),
+        Err(console_abort::AbortSignal::Fault(error)) => {
+            let _ = error;
+            Err(MotionError::Console)
+        }
     }
 }
 
