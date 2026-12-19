@@ -22,6 +22,8 @@ pub enum RxError {
     InvalidCount(usize),
     ChangedFaults(RxFaults),
     UnexpectedData,
+    ResetState,
+    ResetClock,
 }
 
 // A private register-operation seam, not a second UART transport.
@@ -126,4 +128,105 @@ pub(crate) fn drain_ready(
         .checked_add(gpio_guard)
         .ok_or(DrainBoundaryError::Clock)?;
     Ok(now >= through.max(guard_through))
+}
+
+// RX reset is a separate capability: console and raw snapshots never call it.
+pub(crate) trait RxResetIo: RxIo {
+    fn update_pending(&self) -> bool;
+    fn reset_asserted(&self) -> bool;
+    fn set_rx_reset(&mut self, asserted: bool);
+    fn request_update(&mut self);
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Reset {
+    #[default]
+    Check,
+    Assert,
+    AssertUpdate,
+    WaitAssert,
+    Release,
+    ReleaseUpdate,
+    WaitRelease,
+    Released,
+    Requalify(u64),
+    Done,
+    Faulted,
+}
+
+fn no_new_faults(io: &impl RxIo, expected: RxFaults) -> Result<RxFaults, RxError> {
+    let actual = io.faults();
+    if (actual.overflow && !expected.overflow)
+        || (actual.framing && !expected.framing)
+        || (actual.parity && !expected.parity)
+        || (actual.glitch && !expected.glitch)
+        || (actual.break_detected && !expected.break_detected)
+    {
+        return Err(RxError::ChangedFaults(actual));
+    }
+    Ok(actual)
+}
+
+impl Reset {
+    // Caller holds uninterrupted independent idle evidence and the existing
+    // recovery deadline/poll budget. No spin or second reset attempt here.
+    pub(crate) fn poll(
+        &mut self,
+        io: &mut impl RxResetIo,
+        expected: RxFaults,
+        now: u64,
+        fresh_window: u64,
+    ) -> Result<bool, RxError> {
+        let state = *self;
+        *self = Self::Faulted;
+        if !expected.overflow {
+            return Err(RxError::ResetState);
+        }
+        let _ = no_new_faults(io, expected)?;
+        *self = match state {
+            Self::Check if io.update_pending() => Self::Check,
+            Self::Check if !io.reset_asserted() => {
+                unchanged(io, expected)?;
+                Self::Assert
+            }
+            Self::Assert if !io.update_pending() && !io.reset_asserted() => {
+                unchanged(io, expected)?;
+                io.set_rx_reset(true);
+                Self::AssertUpdate
+            }
+            Self::AssertUpdate if !io.update_pending() && io.reset_asserted() => {
+                io.request_update();
+                Self::WaitAssert
+            }
+            Self::WaitAssert if io.update_pending() => Self::WaitAssert,
+            Self::WaitAssert if io.reset_asserted() => Self::Release,
+            Self::Release if !io.update_pending() && io.reset_asserted() => {
+                io.set_rx_reset(false);
+                Self::ReleaseUpdate
+            }
+            Self::ReleaseUpdate if !io.update_pending() && !io.reset_asserted() => {
+                io.request_update();
+                Self::WaitRelease
+            }
+            Self::WaitRelease if io.update_pending() => Self::WaitRelease,
+            Self::WaitRelease if !io.reset_asserted() => Self::Released,
+            Self::Released if !io.update_pending() && !io.reset_asserted() => {
+                // A new clock observation strictly after acknowledgement.
+                Self::Requalify(now.checked_add(fresh_window).ok_or(RxError::ResetClock)?)
+            }
+            Self::Requalify(through) if !io.update_pending() && !io.reset_asserted() => {
+                if now < through {
+                    Self::Requalify(through)
+                } else {
+                    // Reset may have cleared recorded flags by itself.
+                    // Never clear a newly observed/unrecorded fault.
+                    let remaining = no_new_faults(io, expected)?;
+                    close(io, remaining)?;
+                    Self::Done
+                }
+            }
+            _ => return Err(RxError::ResetState),
+        };
+        Ok(*self == Self::Done)
+    }
 }

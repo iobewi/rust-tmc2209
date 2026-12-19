@@ -89,10 +89,33 @@ impl Report {
     }
 }
 
+/// Raw register evidence; offsets are decoded offline against the pinned PAC.
+#[derive(Clone, Copy, Debug)]
+pub struct RxSnapshot {
+    pub count: usize,
+    pub faults: RxFaults,
+    pub mem_rx_status: u32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Transcript {
+    pub len: usize,
+    pub bytes: [u8; 13],
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OverflowTrace {
+    pub before_drain: Option<RxSnapshot>,
+    pub drained: Option<RxSnapshot>,
+    pub reset: Option<RxSnapshot>,
+    pub transcript: Option<Transcript>,
+}
+
 /// Single-threaded bounded telemetry. No logging or borrowed raw registers.
 pub struct Telemetry {
     report: RefCell<Report>,
     delay: Cell<DelayGate>,
+    overflow_trace: Cell<Option<OverflowTrace>>,
 }
 
 impl Default for Telemetry {
@@ -106,12 +129,70 @@ impl Telemetry {
         Self {
             report: RefCell::new(Report::new()),
             delay: Cell::new(DelayGate::Disarmed),
+            overflow_trace: Cell::new(None),
         }
     }
 
     /// Take and reset statistics only between transactions.
     pub fn take(&self) -> Report {
         self.report.replace(Report::new())
+    }
+
+    /// Separate overflow image only; no register reads or capture otherwise.
+    pub fn enable_overflow_trace(&self) {
+        self.overflow_trace.set(Some(OverflowTrace::default()));
+    }
+
+    pub fn overflow_trace(&self) -> Option<OverflowTrace> {
+        self.overflow_trace.get()
+    }
+
+    pub(super) fn tracing_overflow(&self) -> bool {
+        self.overflow_trace.get().is_some()
+    }
+
+    pub(super) fn record_before_drain(&self, snapshot: RxSnapshot) {
+        if let Some(mut trace) = self
+            .overflow_trace
+            .get()
+            .filter(|trace| trace.before_drain.is_none())
+        {
+            trace.before_drain = Some(snapshot);
+            self.overflow_trace.set(Some(trace));
+        }
+    }
+
+    pub(super) fn record_drained(&self, snapshot: RxSnapshot) {
+        if let Some(mut trace) = self.overflow_trace.get() {
+            trace.drained = Some(snapshot);
+            self.overflow_trace.set(Some(trace));
+        }
+    }
+
+    pub(super) fn record_reset(&self, snapshot: RxSnapshot) {
+        if let Some(mut trace) = self.overflow_trace.get() {
+            trace.reset = Some(snapshot);
+            self.overflow_trace.set(Some(trace));
+        }
+    }
+
+    pub(super) fn record_transcript(&self, bytes: &[u8], len: usize) {
+        if let Some(mut trace) = self.overflow_trace.get() {
+            let mut captured = [0; 13];
+            captured[..len].copy_from_slice(&bytes[..len]);
+            trace.transcript = Some(Transcript {
+                len,
+                bytes: captured,
+            });
+            self.overflow_trace.set(Some(trace));
+        }
+    }
+
+    pub fn clear_transcript_trace(&self) {
+        if let Some(mut trace) = self.overflow_trace.get() {
+            trace.transcript = None;
+            self.overflow_trace.set(Some(trace));
+        }
     }
 
     /// Once only, the next node 0 VACTUAL=0 write delays F, not the HAL call.
@@ -263,6 +344,14 @@ impl EspPort<'_> {
 
     pub fn qualification_rx(&self) -> (usize, RxFaults) {
         (self.count(), self.faults())
+    }
+
+    pub(super) fn qualification_snapshot(&self) -> RxSnapshot {
+        RxSnapshot {
+            count: self.count(),
+            faults: self.faults(),
+            mem_rx_status: self.info.regs().mem_rx_status().read().bits(),
+        }
     }
 }
 

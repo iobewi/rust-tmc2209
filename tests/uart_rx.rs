@@ -1,7 +1,7 @@
 #[path = "../src/adapter/rx.rs"]
 mod rx;
 
-use rx::{RxError, RxFaults, RxIo};
+use rx::{Reset, RxError, RxFaults, RxIo, RxResetIo};
 use std::cell::Cell;
 use std::collections::VecDeque;
 
@@ -15,6 +15,10 @@ struct Model {
     pops: usize,
     clears: usize,
     stuck: bool,
+    reset_asserted: bool,
+    update_pending: bool,
+    reset_writes: Vec<bool>,
+    updates: usize,
 }
 
 impl Model {
@@ -29,6 +33,10 @@ impl Model {
             pops: 0,
             clears: 0,
             stuck: false,
+            reset_asserted: false,
+            update_pending: false,
+            reset_writes: Vec::new(),
+            updates: 0,
         }
     }
 
@@ -271,4 +279,149 @@ fn diagnostic_probe_retains_only_the_four_historical_frames() {
         ProbeFrame::Loopback8.bytes(),
         &[0x55, 0xaa, 0, 0xff, 0x81, 0x7e, 0x35, 0xca]
     );
+}
+
+impl RxResetIo for Model {
+    fn update_pending(&self) -> bool {
+        self.update_pending
+    }
+
+    fn reset_asserted(&self) -> bool {
+        self.reset_asserted
+    }
+
+    fn set_rx_reset(&mut self, asserted: bool) {
+        self.reset_writes.push(asserted);
+        self.reset_asserted = asserted;
+    }
+
+    fn request_update(&mut self) {
+        self.updates += 1;
+        self.update_pending = true;
+    }
+}
+
+fn overflow_model() -> (Model, RxFaults) {
+    let model = Model::new(0);
+    model.inject();
+    let expected = model.faults();
+    (model, expected)
+}
+
+#[test]
+fn actual_reset_sequence_requires_two_acks_and_fresh_window() {
+    let (mut model, expected) = overflow_model();
+    let mut reset = Reset::default();
+    for now in 0..3 {
+        assert_eq!(reset.poll(&mut model, expected, now, 10), Ok(false));
+    }
+    assert_eq!(reset, Reset::WaitAssert);
+    assert_eq!(model.reset_writes, [true]);
+    assert_eq!(model.updates, 1);
+    assert_eq!(reset.poll(&mut model, expected, 3, 10), Ok(false));
+    model.update_pending = false;
+    for now in 4..7 {
+        assert_eq!(reset.poll(&mut model, expected, now, 10), Ok(false));
+    }
+    assert_eq!(reset, Reset::WaitRelease);
+    assert_eq!(model.reset_writes, [true, false]);
+    assert_eq!(model.updates, 2);
+    assert_eq!(reset.poll(&mut model, expected, 7, 10), Ok(false));
+    model.update_pending = false;
+    assert_eq!(reset.poll(&mut model, expected, 8, 10), Ok(false));
+    assert_eq!(reset, Reset::Released);
+    assert_eq!(reset.poll(&mut model, expected, 9, 10), Ok(false));
+    assert_eq!(reset, Reset::Requalify(19));
+    assert_eq!(reset.poll(&mut model, expected, 18, 10), Ok(false));
+    assert_eq!(model.clears, 0);
+    assert_eq!(reset.poll(&mut model, expected, 19, 10), Ok(true));
+    assert_eq!(model.clears, 1);
+    assert_eq!(rx::pending(&model), Ok(0));
+    assert_eq!(
+        reset.poll(&mut model, expected, 20, 10),
+        Err(RxError::ResetState)
+    );
+    assert_eq!(model.reset_writes, [true, false]);
+}
+
+#[test]
+fn actual_reset_stuck_at_either_ack_or_foreign_update_never_rewrites() {
+    for edge in 0..3 {
+        let (mut model, expected) = overflow_model();
+        let mut reset = Reset::default();
+        if edge == 0 {
+            model.update_pending = true;
+        } else {
+            for now in 0..3 {
+                assert_eq!(reset.poll(&mut model, expected, now, 10), Ok(false));
+            }
+            if edge == 2 {
+                model.update_pending = false;
+                for now in 3..6 {
+                    assert_eq!(reset.poll(&mut model, expected, now, 10), Ok(false));
+                }
+            }
+        }
+        let writes = model.reset_writes.clone();
+        let updates = model.updates;
+        for now in 6..20 {
+            assert_eq!(reset.poll(&mut model, expected, now, 10), Ok(false));
+        }
+        assert_eq!(model.reset_writes, writes);
+        assert_eq!(model.updates, updates);
+        assert_eq!(model.clears, 0);
+    }
+}
+
+#[test]
+fn actual_reset_rejects_unrecorded_fault_and_no_overflow() {
+    let mut model = Model::new(0);
+    let mut reset = Reset::default();
+    assert_eq!(
+        reset.poll(&mut model, RxFaults::default(), 0, 10),
+        Err(RxError::ResetState)
+    );
+    assert!(model.reset_writes.is_empty());
+
+    let (mut model, expected) = overflow_model();
+    let mut reset = Reset::default();
+    assert_eq!(reset.poll(&mut model, expected, 0, 10), Ok(false));
+    model.faults.set(RxFaults {
+        framing: true,
+        ..expected
+    });
+    assert!(matches!(
+        reset.poll(&mut model, expected, 1, 10),
+        Err(RxError::ChangedFaults(_))
+    ));
+    assert_eq!(reset, Reset::Faulted);
+    assert!(model.reset_writes.is_empty());
+}
+
+#[test]
+fn actual_reset_final_status_must_be_empty_and_clean() {
+    for mode in 0..3 {
+        let (mut model, expected) = overflow_model();
+        let mut reset = Reset::Requalify(10);
+        if mode == 0 {
+            // Hardware may clear the recorded overflow flag itself.
+            model.faults.set(RxFaults::default());
+            assert_eq!(reset.poll(&mut model, expected, 10, 10), Ok(true));
+            assert_eq!(model.clears, 0);
+        } else if mode == 1 {
+            model.fifo.push_back(0x02);
+            assert_eq!(
+                reset.poll(&mut model, expected, 10, 10),
+                Err(RxError::UnexpectedData)
+            );
+            assert_eq!(model.clears, 0);
+        } else {
+            model.stuck = true;
+            assert_eq!(
+                reset.poll(&mut model, expected, 10, 10),
+                Err(RxError::Faults(expected))
+            );
+            assert_eq!(model.clears, 1);
+        }
+    }
 }

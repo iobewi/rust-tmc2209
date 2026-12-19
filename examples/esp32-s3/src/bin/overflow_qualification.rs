@@ -67,6 +67,7 @@ fn main() -> ! {
     let mut transport = Transport::new(adapter);
 
     let baseline = check_absent(&mut transport, addresses);
+    telemetry.enable_overflow_trace();
 
     // Exclusive injector after validated, clean raw read epochs.
     let mut adapter = transport.into_inner();
@@ -83,7 +84,14 @@ fn main() -> ! {
         halt();
     }
     let mut transport = Transport::new(adapter);
-    recover(&mut transport);
+    recover(&mut transport, Some(&telemetry));
+    let trace = must("overflow trace", telemetry.overflow_trace().ok_or("missing"));
+    require(
+        "reset evidence",
+        trace.before_drain.is_some_and(|s| s.faults.overflow)
+            && trace.drained.is_some_and(|s| s.count == 0)
+            && trace.reset.is_some(),
+    );
     let adapter = transport.into_inner();
     let (count, after) = adapter.qualification_rx();
     println!(
@@ -99,7 +107,7 @@ fn main() -> ! {
     let mut transport = Transport::new(adapter);
     require(
         "overflow IFCNT unchanged",
-        raw_counters(&mut transport, addresses) == baseline,
+        raw_counters(&mut transport, addresses, Some(&telemetry)) == baseline,
     );
     println!("T06 PASS");
 

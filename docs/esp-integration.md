@@ -217,3 +217,7 @@ The drain bound assumes continuous serializer progress and a bounded
 FIFO handoff, not established by compilation. Actual clocks, MMIO order,
 TX_DONE and recovery behavior remain C4 obligations. Default HAL baud
 tolerance remains unchanged; no new critical section or extended budget.
+
+### RX overflow recovery
+
+A recorded UART RX overflow invalidates the apparent FIFO empty state: C4c-R1 observed a mismatched echo byte after DrainOnly had reported empty/clean. The adapter now selects a bounded RX-only reset handshake after cancellation and independent quiescence, or during inhibited startup normalization with a recorded overflow. The caller's original deadline and poll budgets still apply, including a fresh full recovery window after register update acknowledgement. No TX reset, HAL blocking sync, automatic retry or recovery of an active console. Only an observed overflow selects reset. New RX errors `ResetState` / `ResetClock` describe failed reset-state or timestamp checks. Failure remains fail-closed; external inhibited reinitialization is required. Target validation of this corrective path is pending.

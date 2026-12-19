@@ -21,7 +21,7 @@ pub use super::{
 use super::{
     echo_capture::{snapshot_valid, Capture, Plan},
     request::{visibility_valid, Request},
-    rx::{self, RxIo},
+    rx::{self, RxIo, RxResetIo},
     tx::{self, ProofError, State as TxState},
 };
 use crate::{
@@ -211,6 +211,27 @@ impl RxIo for EspPort<'_> {
     }
 }
 
+impl RxResetIo for EspPort<'_> {
+    fn update_pending(&self) -> bool {
+        self.info.regs().id().read().reg_update().bit_is_set()
+    }
+
+    fn reset_asserted(&self) -> bool {
+        self.info.regs().conf0().read().rxfifo_rst().bit_is_set()
+    }
+
+    fn set_rx_reset(&mut self, asserted: bool) {
+        self.info
+            .regs()
+            .conf0()
+            .modify(|_, w| w.rxfifo_rst().bit(asserted));
+    }
+
+    fn request_update(&mut self) {
+        self.info.regs().id().modify(|_, w| w.reg_update().set_bit());
+    }
+}
+
 /// Exclusive diagnostic owner for the historical inhibited raw UART probe.
 /// Not a transport adapter: no arbitrary writes, recovery, RX flag clear,
 /// or physical TX-completion claim. Loopback requires disconnected nodes.
@@ -282,6 +303,7 @@ pub struct EspUart<'d> {
     idle_interval: Option<(Tick, Tick)>,
     idle_armed: bool,
     recovery_faults: Option<RxFaults>,
+    rx_reset: Option<rx::Reset>,
     #[cfg(feature = "uart-qualification")]
     qualification: Option<&'d qualification::Telemetry>,
 }
@@ -343,6 +365,7 @@ impl<'d> EspUart<'d> {
             idle_interval: None,
             idle_armed: false,
             recovery_faults: None,
+            rx_reset: None,
             #[cfg(feature = "uart-qualification")]
             qualification: None,
         })
@@ -436,11 +459,54 @@ impl<'d> EspUart<'d> {
                 faults
             }
         };
+        if let Some(reset) = &mut self.rx_reset {
+            let window = self
+                .bounds
+                .timing
+                .recovery_window()
+                .ok_or(EspError::Bounds)?;
+            #[cfg(feature = "uart-qualification")]
+            let previous = *reset;
+            let complete = reset
+                .poll(&mut self.port, faults, Self::clock(), window)
+                .map_err(EspError::Rx)?;
+            #[cfg(feature = "uart-qualification")]
+            if let Some(q) = self.qualification.filter(|q| {
+                q.tracing_overflow()
+                    && matches!(previous, rx::Reset::WaitRelease)
+                    && matches!(*reset, rx::Reset::Released)
+            }) {
+                q.record_reset(self.port.qualification_snapshot());
+            }
+            if self.activity() || !self.port.tx_idle() {
+                return Err(EspError::IdleUnproven);
+            }
+            if !complete {
+                return Ok(Progress::Pending);
+            }
+            self.rx_reset = None;
+            return Ok(Progress::Complete(()));
+        }
+        #[cfg(feature = "uart-qualification")]
+        if let Some(q) = self
+            .qualification
+            .filter(|q| faults.overflow && q.tracing_overflow())
+        {
+            q.record_before_drain(self.port.qualification_snapshot());
+        }
         let count = rx::discard(&mut self.port, faults).map_err(EspError::Rx)?;
         if self.activity() || !self.port.tx_idle() {
             return Err(EspError::IdleUnproven);
         }
         if count != 0 {
+            return Ok(Progress::Pending);
+        }
+        if faults.overflow {
+            #[cfg(feature = "uart-qualification")]
+            if let Some(q) = self.qualification.filter(|q| q.tracing_overflow()) {
+                q.record_drained(self.port.qualification_snapshot());
+            }
+            self.rx_reset = Some(rx::Reset::Check);
             return Ok(Progress::Pending);
         }
         rx::close(&mut self.port, faults).map_err(EspError::Rx)?;
@@ -787,6 +853,10 @@ impl Uart for EspUart<'_> {
         // Empty observation after the absolute delivery boundary, with
         // every preceding byte retained. Do not silently drain a tail.
         let len = self.transcript_len;
+        #[cfg(feature = "uart-qualification")]
+        if let Some(q) = self.qualification.filter(|q| q.tracing_overflow()) {
+            q.record_transcript(bytes, len);
+        }
         if self.activity() {
             return Err(EspError::IdleUnproven);
         }
@@ -813,6 +883,10 @@ impl Uart for EspUart<'_> {
             self.phase,
             Phase::Uninitialized | Phase::StartupFailed | Phase::RecoveryFailed
         ) {
+            return Err(EspError::State);
+        }
+        if self.rx_reset.is_some() {
+            self.phase = Phase::RecoveryFailed;
             return Err(EspError::State);
         }
         if self.phase != Phase::Cancelled {
@@ -849,6 +923,7 @@ impl Uart for EspUart<'_> {
         if !matches!(self.phase, Phase::Reading | Phase::Cancelled)
             || !self.tx.is_idle()
             || from > through
+            || self.rx_reset.is_some()
         {
             return Err(EspError::State);
         }
