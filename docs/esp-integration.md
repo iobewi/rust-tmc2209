@@ -196,3 +196,24 @@ The `esp32s3` feature now requires `EspPort::new(peripheral, baud, tx, rx)` befo
 The raw example uses a separate exclusive `EspProbe` owner consuming EspPort. It accepts only the existing four `ProbeFrame` patterns, does not expose a HAL handle or arbitrary-frame write, and is not an adapter for Bus. Two IOIN reads are the default; the two loopback patterns require physically disconnected TMC modules. RX uses the same bounded snapshot and non-consuming fault check, never clears sticky errors, and suppresses captured bytes on an RX fault. Legacy diagnostic TX readiness/done observations do not constitute a physical TX completion proof. Driver inhibition and external power prerequisites remain mandatory. No change to production TX or timing parameters.
 
 Unlike EspUart, EspProbe deliberately has no initialize_rx/normalization step. A pre-existing sticky flag (for example a break with VM absent) or stale RX data prevents transmission at PRECONDITION_RX_ERROR/PRECONDITION_FAILED. The probe does not clear or retry that condition; restore the physical prerequisites and explicitly reinitialize while inhibited. EspProbe::tx_done requires a mutable borrow, as esp-hal 1.1.1 Uart::interrupts requires &mut self; this is still the legacy diagnostic observation, not a C3 physical completion proof.
+
+## TMC-22 C3 — packet TX proof (draft)
+
+EspUart construction now checks nominal baud against the supplied bit bounds
+and rejects incompatible framing/FIFO/flow-control register readback.
+New public EspError variants Configuration, StaleTx, TxUnproven and
+TxNotStopped distinguish these failures; update exhaustive matches.
+No changes to the generic transport API or existing profiles.
+
+The motor adapter requires a complete validated packet, empty TX FIFO and
+idle FSM, fresh cleared TX_DONE, and a single HAL submission. Enqueue
+provenance requires the conservative clock bracket to be strictly shorter
+than a minimum character. Nominal completion additionally requires fresh
+raw TX_DONE, empty FIFO and idle FSM, with a checked guard. A late/partial/
+ambiguous submission fails the exchange without replay. Cancellation
+instead uses the independent maximum drain bound and fresh hardware
+idle/empty proof, then the existing TMC-21 idle/delivery recovery.
+The drain bound assumes continuous serializer progress and a bounded
+FIFO handoff, not established by compilation. Actual clocks, MMIO order,
+TX_DONE and recovery behavior remain C4 obligations. Default HAL baud
+tolerance remains unchanged; no new critical section or extended budget.

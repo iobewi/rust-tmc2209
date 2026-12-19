@@ -22,6 +22,7 @@ use super::{
     echo_capture::{snapshot_valid, Capture, Plan},
     request::{visibility_valid, Request},
     rx::{self, RxIo},
+    tx::{self, ProofError, State as TxState},
 };
 use crate::{
     bus::Budget,
@@ -54,6 +55,10 @@ pub enum EspError {
     Tx(TxError),
     StaleRx,
     StaleTxDone,
+    StaleTx,
+    TxUnproven,
+    TxNotStopped,
+    Configuration,
     PartialTx,
     IdleUnproven,
     InvalidRequest,
@@ -127,6 +132,30 @@ impl<'d> EspPort<'d> {
     /// No error clearing, FIFO reset or synchronization wait.
     pub fn read_clean_snapshot(&mut self, buffer: &mut [u8]) -> Result<usize, RxError> {
         rx::read(self, buffer)
+    }
+
+    fn fixed_configuration(&self) -> bool {
+        let regs = self.info.regs();
+        let mem = regs.mem_conf().read();
+        let conf0 = regs.conf0().read();
+        let conf1 = regs.conf1().read();
+        mem.rx_size().bits() == 1
+            && mem.tx_size().bits() == 1
+            && !conf1.dis_rx_dat_ovf().bit_is_set()
+            && conf0.bit_num().bits() == 3
+            && conf0.stop_bit_num().bits() == 1
+            && !conf0.parity_en().bit_is_set()
+            && !conf0.tx_flow_en().bit_is_set()
+            && !conf1.rx_flow_en().bit_is_set()
+            && !regs.flow_conf().read().sw_flow_con_en().bit_is_set()
+            && regs.idle_conf().read().tx_idle_num().bits() == 0
+    }
+
+    fn tx_status(&self) -> tx::Status {
+        tx::Status {
+            done: self.info.regs().int_raw().read().tx_done().bit_is_set(),
+            idle: self.tx_idle(),
+        }
     }
 
     fn tx_idle(&self) -> bool {
@@ -238,8 +267,7 @@ pub struct EspUart<'d> {
     transcript: bool,
     transcript_len: usize,
     phase: Phase,
-    active_tx: bool,
-    end: Option<Tick>,
+    tx: TxState,
     cutoff: Tick,
     echo: [u8; 9],
     echo_len: usize,
@@ -273,7 +301,11 @@ impl<'d> EspUart<'d> {
         bounds: Bounds,
         rx_visibility_min: Tick,
     ) -> Result<Self, EspError> {
-        if bounds.master_bit_min == 0
+        if !port.fixed_configuration() {
+            return Err(EspError::Configuration);
+        }
+        if !tx::nominal_baud_valid(port.baud(), bounds.master_bit_min, bounds.timing.bit)
+            || bounds.master_bit_min == 0
             || bounds.slave_bit_min == 0
             || bounds.master_bit_min > bounds.timing.bit
             || bounds.slave_bit_min > bounds.timing.bit
@@ -294,8 +326,7 @@ impl<'d> EspUart<'d> {
             transcript: false,
             transcript_len: 0,
             phase: Phase::Uninitialized,
-            active_tx: false,
-            end: None,
+            tx: TxState::Idle(None),
             cutoff: 0,
             echo: [0; 9],
             echo_len: 0,
@@ -427,26 +458,22 @@ impl<'d> EspUart<'d> {
         !self.monitor.is_high() || self.monitor.is_interrupt_set() || !self.monitor.is_listening()
     }
 
+    fn proof_error(error: ProofError) -> EspError {
+        match error {
+            ProofError::State => EspError::State,
+            ProofError::Clock => EspError::Clock,
+            ProofError::Unproven => EspError::TxUnproven,
+            ProofError::NotStopped => EspError::TxNotStopped,
+        }
+    }
+
     fn poll_end(&mut self) -> Result<Progress<Tick>, EspError> {
-        if !self.active_tx {
-            let end = match self.end {
-                Some(end) => end,
-                None => Self::clock(),
-            };
-            return Ok(Progress::Complete(end));
-        }
-        if self.end.is_none() {
-            if !self.port.hal.interrupts().contains(UartInterrupt::TxDone) {
-                return Ok(Progress::Pending);
-            }
-            self.end = Some(Self::add(Self::clock(), self.bounds.tx_guard)?);
-        }
-        let end = self.end.ok_or(EspError::State)?;
-        if Self::clock() < end {
-            return Ok(Progress::Pending);
-        }
-        self.active_tx = false;
-        Ok(Progress::Complete(end))
+        let before = Self::clock();
+        let status = self.port.tx_status();
+        let after = Self::clock();
+        self.tx
+            .nominal(before, after, status, self.bounds.tx_guard)
+            .map_err(Self::proof_error)
     }
 
     // Capture while TX is in progress, then take the final snapshot in the
@@ -462,7 +489,7 @@ impl<'d> EspUart<'d> {
             .capture
             .plan(
                 before,
-                self.end,
+                self.tx.end(),
                 self.bounds.timing.delivery,
                 self.cutoff,
                 self.bounds.snapshot,
@@ -477,7 +504,7 @@ impl<'d> EspUart<'d> {
                     tx_len: self.tx_len,
                     now: before,
                     cutoff: self.cutoff,
-                    end: self.end,
+                    end: self.tx.end(),
                 });
                 return Ok(());
             }
@@ -545,14 +572,14 @@ impl Uart for EspUart<'_> {
     }
 
     fn arm_rx(&mut self) -> Result<(), Self::Error> {
-        if self.phase != Phase::Quiet || self.active_tx {
+        if self.phase != Phase::Quiet || !self.tx.is_idle() {
             return Err(EspError::State);
         }
         if self.port.pending_rx().map_err(EspError::Rx)? != 0 || !self.monitor.is_high() {
             self.phase = Phase::Failed;
             return Err(EspError::StaleRx);
         }
-        self.end = None;
+        self.tx = TxState::Idle(None);
         self.echo_len = 0;
         self.echo_pos = 0;
         self.transcript_len = 0;
@@ -568,11 +595,19 @@ impl Uart for EspUart<'_> {
             return Err(EspError::State);
         }
         let request = Request::parse(bytes).ok_or(EspError::InvalidRequest)?;
-        if !self.port.hal.write_ready() {
-            return Ok(0);
+        if !self.tx.is_idle() || !self.port.tx_idle() {
+            self.tx = TxState::Irrecoverable;
+            self.phase = Phase::Failed;
+            return Err(EspError::StaleTx);
         }
         self.port.hal.clear_interrupts(UartInterrupt::TxDone.into());
-        if self.port.hal.interrupts().contains(UartInterrupt::TxDone) {
+        let status = self.port.tx_status();
+        if !status.idle {
+            self.tx = TxState::Irrecoverable;
+            self.phase = Phase::Failed;
+            return Err(EspError::StaleTx);
+        }
+        if status.done {
             self.phase = Phase::Failed;
             return Err(EspError::StaleTxDone);
         }
@@ -588,11 +623,32 @@ impl Uart for EspUart<'_> {
                 .ok_or(EspError::Clock)?;
         }
         self.tx_len = bytes.len();
-        // Mark potential effects before invoking the HAL.
-        self.active_tx = true;
+        // Empty FIFO, one owner, one write of the entire request. Under the
+        // fixed configuration, HAL's full-FIFO wait cannot be entered.
+        self.tx.begin().map_err(Self::proof_error)?;
         self.phase = Phase::Sending;
-        match self.port.hal.write(bytes) {
-            Ok(n) if n == bytes.len() => Ok(n),
+        let start = Self::clock();
+        let result = self.port.hal.write(bytes);
+        let finish = Self::clock();
+        let proven = match self.tx.record(
+            start,
+            finish,
+            bytes.len(),
+            result.as_ref().ok().copied(),
+            self.bounds.master_bit_min,
+        ) {
+            Ok(proven) => proven,
+            Err(error) => {
+                self.phase = Phase::Failed;
+                return Err(Self::proof_error(error));
+            }
+        };
+        match result {
+            Ok(n) if n == bytes.len() && proven => Ok(n),
+            Ok(n) if n == bytes.len() => {
+                self.phase = Phase::Failed;
+                Err(EspError::TxUnproven)
+            }
             Ok(_) => {
                 self.phase = Phase::Failed;
                 Err(EspError::PartialTx)
@@ -668,7 +724,7 @@ impl Uart for EspUart<'_> {
             return Ok(TranscriptEvent::Unavailable);
         }
         if self.phase != Phase::Reading
-            || self.active_tx
+            || !self.tx.is_idle()
             || from > idle_through
             || idle_through > delivery_through
             || bytes.len() != 13
@@ -727,22 +783,29 @@ impl Uart for EspUart<'_> {
             self.recovery_faults = None;
             self.phase = Phase::Cancelled;
         }
-        let result = self.poll_end()?;
-        if matches!(result, Progress::Complete(_)) {
-            // Any exchange error may be detected after its original guard
-            // has elapsed. Start a fresh conservative
-            // recovery interval, never claim retrospective idle coverage.
-            // poll_end has established that no queued TX remains.
-            let end = Self::clock();
-            self.end = Some(end);
-            return Ok(Progress::Complete(end));
+        let before = Self::clock();
+        let status = self.port.tx_status();
+        let after = Self::clock();
+        // Always use the independent drain bound for a live or unproven
+        // submission. The returned timestamp anchors a new recovery interval.
+        match self.tx.cancel(
+            before,
+            after,
+            status,
+            self.bounds.timing.bit,
+            self.bounds.tx_guard,
+        ) {
+            Ok(progress) => Ok(progress),
+            Err(error) => {
+                self.phase = Phase::RecoveryFailed;
+                Err(Self::proof_error(error))
+            }
         }
-        Ok(result)
     }
 
     fn try_idle(&mut self, from: Tick, through: Tick) -> Result<Progress<()>, Self::Error> {
         if !matches!(self.phase, Phase::Reading | Phase::Cancelled)
-            || self.active_tx
+            || !self.tx.is_idle()
             || from > through
         {
             return Err(EspError::State);
@@ -766,7 +829,7 @@ impl Uart for EspUart<'_> {
     }
 
     fn try_finish_rx(&mut self, through: Tick) -> Result<TailEvent, Self::Error> {
-        if self.phase != Phase::Reading || self.active_tx || self.transcript {
+        if self.phase != Phase::Reading || !self.tx.is_idle() || self.transcript {
             return Err(EspError::State);
         }
         let reached = Self::clock() >= through;
@@ -791,7 +854,7 @@ impl Uart for EspUart<'_> {
     }
 
     fn try_drain(&mut self, through: Tick) -> Result<Progress<()>, Self::Error> {
-        if self.phase != Phase::Cancelled || self.active_tx {
+        if self.phase != Phase::Cancelled || !self.tx.is_idle() {
             return Err(EspError::State);
         }
         let (_, idle_through) = self.idle_interval.ok_or(EspError::IdleUnproven)?;
