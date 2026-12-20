@@ -87,8 +87,15 @@ arbitrarily short analog glitches.
 - try_cancel: prohibit new submissions; await physical completion of
   already accepted bytes using bounded polling. No blocking flush.
   Handle no-TX and partial-TX cases; inability to prove completion fails.
-- try_drain: wait through absolute delivery boundary, check errors,
-  empty bounded FIFO; account for in-flight RX and no upstream queues.
+  After completion, anchor a new recovery interval in current time, never
+  claim retrospective idle coverage. The caller supplies a separate budget.
+- try_finish_rx (nominal classified exchange): wait through absolute delivery
+  boundary, check errors and report any remaining byte; success requires an
+  empty final snapshot. No silent purge. The same delivery assumption holds
+  for the transcript path.
+- try_drain (cancelled exchange only): discard residual bytes and establish
+  an empty snapshot through the new recovery delivery boundary. Account for
+  in-flight RX and no upstream queues.
 - try_idle: latch coverage proof above.
 
 No production adapter is accepted on source API availability alone.

@@ -1,0 +1,22 @@
+variant,mutation,status,oracle
+baseline,M01-crc,DETECTED,historical suite
+baseline,M02-mask,DETECTED,historical suite
+baseline,M03-shift,DETECTED,historical suite
+baseline,M04-round,DETECTED,historical suite
+baseline,M05-stage-extra,SURVIVED,historical suite
+baseline,M06-reserve-extra,DETECTED,historical suite
+baseline,M07-state,DETECTED,historical suite
+baseline,M08-invalidate,DETECTED,historical suite
+baseline,M09-node-alias,DETECTED,historical suite
+candidate,M01-crc,DETECTED,tmc24_literal_uart_vectors
+candidate,M02-mask,DETECTED,tmc24_write_masks_from_register_tables
+candidate,M03-shift,DETECTED,tmc24_write_masks_from_register_tables
+candidate,M04-round,DETECTED,tmc24_physical_vectors_and_rounding_boundaries
+candidate,M05-stage-extra,DETECTED,tmc24_echo_modes_and_stage_caps
+candidate,M06-reserve-extra,DETECTED,tmc24_budget_boundaries_and_actual_calls
+candidate,M07-state,DETECTED,tmc24_uncertain_write_and_recovery_budget
+candidate,M08-invalidate,DETECTED,tmc24_public_mirror_provenance_across_epochs
+candidate,M09-node-alias,DETECTED,tmc24_public_mirror_provenance_across_epochs
+candidate,M10-epoch,DETECTED,tmc24_public_mirror_provenance_across_epochs
+candidate,M11-sequence,DETECTED,tmc24_storage_preserves_all_validity_combinations_and_full_sequences
+candidate,M12-validity,DETECTED,tmc24_storage_preserves_all_validity_combinations_and_full_sequences

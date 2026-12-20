@@ -76,6 +76,24 @@ On communication or reset failure, inhibit motion independently of UART,
 inspect the error, and use bounded recover followed by initialize. Recovery
 does not restore motor settings or movement. Explicitly reapply configuration
 and reauthorize motion. A Faulted bus requires external reinitialization
-with established quiescence. Never blindly retry an uncertain write.
+with established quiescence. Consume the instance with
+`Bus::into_transport` to regain ownership if needed; this performs no
+cancellation, quiescence check, reset or motion inhibition. A fresh Bus
+starts a new evidence lifetime, and old epoch values cannot be compared
+across instances. Never blindly retry an uncertain write.
+`Ready` describes communication, not motor readiness.
+`clear_status` confirms acceptance of a GSTAT W1C command; a persisting
+fault can leave drv_err set. Consult the observed GSTAT or fresh diagnostics.
+Threshold and TSTEP helper frequencies count effective microstep events:
+with DEDGE=1 that is twice the full STEP pulse-cycle frequency. The
+threshold helpers use nominal counts, not hysteresis-adjusted counts.
+At TCOOLTHRS = 0xFFFFF, a saturated TSTEP = 0xFFFFF satisfies the nominal
+register inequality TCOOLTHRS >= TSTEP > TPWMTHRS when TPWMTHRS is lower
+(datasheet rev. 1.09, pp. 28–29). This is not evidence that StallGuard or
+CoolStep is operational at standstill or the actual speed is in range:
+TSTEP saturation represents standstill or overflow, and hysteresis and
+the physical operating conditions still apply. Treat saturated diagnostic
+samples as such, not as finite measured speeds. The maximum threshold
+remains a valid encoding; no new configuration restriction is imposed.
 
 The full simulated lifecycle is exercised by tests/integration.rs.

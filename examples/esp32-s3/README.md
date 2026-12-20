@@ -20,7 +20,13 @@ initialization. Independently ensure both ENN inputs are inhibited during
 boot and reset, STEP is inhibited during configuration, and SPREAD is low.
 Provide independent hardware power cutoff and local supervision with free
 wheels. The firmware configures both nodes while inhibited, then waits for
-a fresh BOOT press/release. It commands 5 rpm, waits approximately two
+a fresh BOOT press/release. It enables both drivers at zero commanded
+velocity, with STEP held low and IHOLD=IRUN, then waits at least 200 ms
+while sampling BOOT. This gives StealthChop2 AT1 a stationary opportunity
+(datasheet pp. 35, 38–39, 42). Sequential diagnostics must indicate
+standstill, StealthChop, CS_ACTUAL=IRUN, PWM_SCALE_AUTO=0, expected pins
+and no indicated reset/fault before either nonzero command. It then
+commands 5 rpm, waits approximately two
 seconds after both sequential writes are confirmed, inhibits both drivers
 and clears velocity. The first motor may start earlier; this is not a
 strict two-second motion limit. BOOT requests abort between transactions
@@ -28,7 +34,17 @@ and during the wait; a brief press during a bus call can be missed.
 On uncertain write it inhibits and halts without retry; the driver may
 retain the last velocity command. The panic handler spins without changing
 GPIO levels: use the independent cutoff on failure. No automatic replay.
-Current and speed are requested values, not measured. This is not a safety
+The 200 ms dwell and register indications do not prove physical AT1
+completion, rotor position or AT2 convergence. ENN assertion may align a
+previously released rotor; verify adequate restraint, supply/VREF and motor
+regulation range before authorization. The 300 mA RMS ceiling remains
+unchanged but holding current is increased from 150 to 300 mA requested
+during this one-shot session only. At 5 rpm no AT2 calibration claim is
+made; after halt a new MCU session repeats configuration and authorization.
+A detected TMC reset aborts without another movement authorization.
+During enabled diagnostic, run or cleanup UART calls polling can be
+delayed by the 200 ms software deadline and poll bounds; physical stop
+latency is not guaranteed. Current and speed are requested values, not measured. This is not a safety
 controller or a real-time stop guarantee.
 
 The example uses the previously exercised 300 mA RMS / 1/16 StealthChop2
@@ -81,8 +97,8 @@ candidate before reconnecting them.
 
 ## Build and run the read-only probe
 
-Install the Espressif Rust toolchain using espup, source its export script,
-and install espflash. From this directory:
+Install the exact qualified [Espressif Rust and GNU Xtensa toolchain](../../docs/reproducible-builds.md).
+Install espflash separately only for authorized hardware use. From this directory:
 
     cargo +esp build --release --locked --bin tmc2209-s3-probe
     espflash save-image --chip esp32s3 target/xtensa-esp32s3-none-elf/release/tmc2209-s3-probe probe.bin

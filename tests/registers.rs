@@ -95,3 +95,19 @@ fn stallguard_observation_domain() {
         assert_eq!(result.is_physical(), raw <= 510 && raw % 2 == 0);
     }
 }
+
+#[test]
+fn tmc23_factory_trim_expert_encoded_fields() {
+    // Datasheet p. 25: independent register mask 0x31f.
+    for clock in 0..32 {
+        for thermal in 0..4 {
+            let word = clock | (thermal << 8);
+            let reg = FactoryConf::from_write(word).unwrap();
+            assert_eq!(reg.fclktrim(), clock);
+            assert_eq!(reg.ottrim(), thermal);
+            assert_eq!(reg.write_bits(), Ok(word));
+        }
+    }
+    assert!(FactoryConf::from_write(0x20).is_err());
+    assert!(FactoryConf::from_write(0x400).is_err());
+}

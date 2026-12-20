@@ -4,10 +4,23 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 description = "Hardware-agnostic no_std driver for the TMC2209"
+# Cargo excludes nested packages automatically. Keep repository-only example
+# tests in the Git checkout, but never distribute tests requiring those files.
+include = [
+    "/Cargo.toml", "/Cargo.lock", "/README.md", "/docs/**", "/rust-toolchain.toml",
+    "/src/**", "/tests/**",
+    "!/tests/basic_session.rs", "!/tests/bench_profiles.rs",
+    "!/tests/console_order.rs", "!/tests/motion_plan.rs",
+    "!/tests/uart_profile.rs", "!/tests/uart_request_profiles.rs",
+    "!/tests/vibration_plan.rs",
+]
 
 [features]
 default = []
 esp32s3 = ["dep:esp-hal", "dep:esp-rom-sys", "esp-hal/esp32s3", "esp-hal/unstable"]
+
+# Inhibited bench only; never enabled by normal ESP builds.
+uart-qualification = ["esp32s3"]
 
 [dependencies]
 esp-hal = { version = "=1.1.1", optional = true }
