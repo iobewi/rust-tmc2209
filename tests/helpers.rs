@@ -241,3 +241,49 @@ fn tmc23_reference_vectors() {
         Err(ConversionError::AboveMaximum)
     );
 }
+
+#[test]
+fn tmc23_maximum_threshold_and_saturated_step_time() {
+    use rust_tmc2209::{
+        diagnostics::StepSample,
+        registers::{Tcoolthrs, Tstep},
+    };
+
+    // Synthetic clock 1,048,575 Hz at 256 microsteps, not a hardware profile:
+    // 0.999, 1.000, 1.001 events/s give floor counts 1,049,624,
+    // 1,048,575, 1,047,527 respectively.
+    let clock = 1_048_575;
+    assert_eq!(
+        timing::threshold(999, clock, 256),
+        Err(ConversionError::AboveMaximum)
+    );
+    assert_eq!(timing::threshold(1000, clock, 256), Ok(0xfffff));
+    assert_eq!(timing::threshold(1001, clock, 256), Ok(1_047_527));
+    assert_eq!(
+        timing::threshold(0, clock, 256),
+        Err(ConversionError::Disabled)
+    );
+    for rate in [0, 999, 1000] {
+        assert_eq!(
+            timing::step_time(rate, clock, 256),
+            Ok(timing::StepTime::Saturated)
+        );
+    }
+    assert_eq!(
+        timing::step_time(1001, clock, 256),
+        Ok(timing::StepTime::Count(1_047_527))
+    );
+    let threshold = Tcoolthrs::from_write(0xfffff).unwrap();
+    assert_eq!(threshold.value(), 0xfffff);
+    assert!(Tcoolthrs::from_write(0x100000).is_err());
+    let step = Tstep::from_observed(0xfffff);
+    // Nominal raw inequality holds, but the diagnostic remains saturated.
+    assert!(threshold.value() >= step.value() && step.value() > 0);
+    assert_eq!(StepSample::from(step), StepSample::Saturated);
+    assert_eq!(
+        timing::threshold_step_hz(0xfffff, clock, 256)
+            .unwrap()
+            .floor(),
+        1
+    );
+}

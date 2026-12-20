@@ -1452,7 +1452,9 @@ mod verified_tests {
             self.time = delivery_through;
             let mut raw = self.last_request.clone();
             if raw.len() == 4 {
-                raw.extend_from_slice(&self.rx);
+                // A missing slave leaves offset at the end of RX: capture
+                // the request echo alone instead of inventing a reply.
+                raw.extend_from_slice(&self.rx[self.offset..]);
             }
             if self.truncate && self.inject_fault && self.last_request[2] == 6 {
                 raw.pop();
@@ -1840,6 +1842,44 @@ mod verified_tests {
         assert_eq!(bus.state(), State::Recovering);
         let model = bus.into_transport().into_inner();
         assert_eq!(model.frames.len(), 4);
+    }
+
+    #[test]
+    fn tmc23_transcript_missing_node_blocks_initialization() {
+        for missing in [0, 1] {
+            let mut bus = make(Model {
+                absent_node: Some(missing),
+                ..Model::default()
+            });
+            bus.echo = Echo::Transcript;
+            assert_eq!(
+                bus.initialize(budget()),
+                Err(BusError::Transport(Error::TranscriptLength {
+                    expected: 12,
+                    received: 4,
+                }))
+            );
+            assert_eq!(bus.state(), State::Recovering);
+            for raw in [0, 1] {
+                let address = Address::new(raw).unwrap();
+                for register in [3, 6] {
+                    let shadow = bus.shadow(address, register).unwrap();
+                    assert_eq!(shadow.accepted, None);
+                    assert_eq!(shadow.observed, None);
+                }
+                assert_eq!(bus.read::<Ioin>(address, budget()), Err(BusError::State));
+                assert_eq!(
+                    bus.write(address, Gconf::from_write(0x101).unwrap(), budget()),
+                    Err(BusError::State)
+                );
+            }
+            assert_eq!(bus.initialize(budget()), Err(BusError::State));
+            bus.recover(budget()).unwrap();
+            assert_eq!(bus.state(), State::Uninitialized);
+            let model = bus.into_transport().into_inner();
+            let expected = [(0, 0x83, 0x200), (1, 0x83, 0x200), (0, 6, 0), (1, 6, 0)];
+            assert_eq!(model.frames, expected[..3 + missing]);
+        }
     }
 
     #[test]

@@ -87,5 +87,13 @@ fault can leave drv_err set. Consult the observed GSTAT or fresh diagnostics.
 Threshold and TSTEP helper frequencies count effective microstep events:
 with DEDGE=1 that is twice the full STEP pulse-cycle frequency. The
 threshold helpers use nominal counts, not hysteresis-adjusted counts.
+At TCOOLTHRS = 0xFFFFF, a saturated TSTEP = 0xFFFFF satisfies the nominal
+register inequality TCOOLTHRS >= TSTEP > TPWMTHRS when TPWMTHRS is lower
+(datasheet rev. 1.09, pp. 28–29). This is not evidence that StallGuard or
+CoolStep is operational at standstill or the actual speed is in range:
+TSTEP saturation represents standstill or overflow, and hysteresis and
+the physical operating conditions still apply. Treat saturated diagnostic
+samples as such, not as finite measured speeds. The maximum threshold
+remains a valid encoding; no new configuration restriction is imposed.
 
 The full simulated lifecycle is exercised by tests/integration.rs.

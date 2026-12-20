@@ -131,6 +131,9 @@ fn step_count(step_millihz: u64, clock_hz: u32, microsteps: u16) -> Result<u128,
 /// operating region. This helper implements floor in count space only.
 /// Never accidentally disable a
 /// threshold or silently saturate an unrepresentable finite speed.
+/// The maximum threshold code is representable, but a saturated TSTEP
+/// (standstill or overflow) can also satisfy the nominal TCOOLTHRS comparison.
+/// This helper does not establish a valid StallGuard/CoolStep operating speed.
 pub fn threshold(
     step_millihz: u64,
     clock_hz: u32,
