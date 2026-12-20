@@ -1,6 +1,6 @@
 # TMC-22 — Audit ESP UART FIFO, TX completion and adapter contracts
 
-**DRAFT — partial implementation. Not ready for independent final qualification or merge.**
+**Ready for final review — differential target qualification PASS (T01–T07 on identified source revisions); limitations and exact evidence scope below. Merge remains a maintainer decision.**
 
 ## Scope and traceability
 
@@ -174,3 +174,13 @@ Independent reviewer reports C4a-R2 `465db4d45d1983688d37d46e339147b0e3d6fe7b`: 
 ### C4c-R1 nominal PASS / A05 FAIL; conditional RX reset selected
 
 Independent board report on source `98e681313e12e8fce72b55c923af4acf6dd24c8b`: T01–T05 PASS; T06 actual overflow then DrainOnly empty/clean and first fresh transaction EchoMismatch 00/02. This disproves the sufficiency of DrainOnly in this observed overflow scenario; pointer mechanism and TMC post-overflow responses/IFCNT remain unproved. See [TMC-22-C4 section 13](TMC-22-C4.md#13-c4c-r1-results-and-a05-corrective-candidate). Implement B6.1 conditional RX reset with original budgets, no HAL spin, fresh post-release quiescence, no TX/configuration changes, and diagnostic trace before/after reset and complete transcript. No reset for ordinary recovery, console or raw probe. Prior NUL-stream TMC failure distinct, T07 historical, T08 and non-instrumented control not covered. Independent compilation and T06 target gate pending, PR Draft.
+
+### A05-R1 / T06 — target PASS (differential qualification)
+
+Exact A05 source `1098a8e79c33275a9fef5748587a709a9a83e04a`: independent 36/38 controls passed, 159/159 debug/release, strict Xtensa and host checks and builds passed; only the two fmt checks failed. Corrected `9da61f21cb7626e20b2f66e622a34ffdf5f77423` has only two formatting changes and GitHub workflow PASS. The independent target report identifies this corrected candidate; retain its full external compilation ledger and image SHA256SUMS at final review (the supplied summary gives only the image hash prefix, not the full R1 compilation ledger). No new source change from this documentation commit.
+
+On board_1, T06 PASS on the R1 overflow image (reported SHA256 prefix 58093fc0, exact image recorded in reviewer evidence). First attempt BLOCKED before injection because nodes were not responding; after operator restoration of VM, a separately reported single console reset yielded both valid baseline IOIN/IFCNT 0/0 and absent node check PASS. 34 valid absent-node read requests produced actual overflow (128 bytes). MEM_RX_STATUS decoded using PAC 0.35.2: read/write offsets 740/748 before drainage, still 740/748 after reported count zero, and 640/640 after the RX-only reset and two acknowledged updates. Final count zero, clean flags and recorded overflow; complete new transcripts, validated CRC and both IOIN, IFCNT unchanged 0/0. No write, no movement, no retry in successful campaign. This is strong functional evidence that reset resolves the observed stale-RX failure, not a formal proof of silicon pointer behavior.
+
+T01–T05 PASS on `98e681313e12e8fce72b55c923af4acf6dd24c8b`; T06 PASS on `9da61f21cb7626e20b2f66e622a34ffdf5f77423`; T07 PASS historical R1 `3ac8702aa14b6cf652036f6222fed2105243e71f` (unchanged console code). T08 not qualified; additional uninstrumented control explicitly omitted. Nominal sequence not rerun on R1; independent differential review found no change in non-overflow behavior, but esp.rs did change. Prior NUL-stream TMC loss of response persisted after MCU reset and was resolved after VM interruption; not attributed to the ESP FIFO. Do not repeat that injection. Supported qualification startup condition: VM present and stable before ESP initialization; no claim of recovery from arbitrary power sequencing.
+
+Board reported left inhibited on completed overflow image, control released and both campaigns closed. It will repeat the read-only injection on a new boot; no new board action authorized. Evidence and full hash manifest in reviewer workspace `/workspace/qualification/tmc-22-a05-t06/`. See C4 section 14. Ready for final review with differential evidence and explicit limitations; merge remains maintainer decision.
