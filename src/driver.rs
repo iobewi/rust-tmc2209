@@ -116,11 +116,3 @@ pub struct Shadow {
     pub accepted: Option<Sample>,
     pub observed: Option<Sample>,
 }
-
-impl Shadow {
-    pub(crate) const EMPTY: Self = Self {
-        requested: None,
-        accepted: None,
-        observed: None,
-    };
-}

@@ -113,6 +113,76 @@ impl Session {
     }
 }
 
+// Only the current initialization epoch can have valid evidence: initialize
+// increments epoch and clears every slot before recording any new sample.
+// Store each value and sequence separately; do not infer validity from a
+// value or sequence (zero and u64::MAX are both legitimate). The public
+// Shadow/Sample types retain their complete evidence and layout.
+#[derive(Clone, Copy)]
+struct StoredShadow {
+    accepted_sequence: u64,
+    observed_sequence: u64,
+    requested: u32,
+    accepted: u32,
+    observed: u32,
+    valid: u8,
+}
+
+impl StoredShadow {
+    const REQUESTED: u8 = 1;
+    const ACCEPTED: u8 = 2;
+    const OBSERVED: u8 = 4;
+    const EMPTY: Self = Self {
+        accepted_sequence: 0,
+        observed_sequence: 0,
+        requested: 0,
+        accepted: 0,
+        observed: 0,
+        valid: 0,
+    };
+
+    fn snapshot(self, epoch: u64) -> Shadow {
+        Shadow {
+            requested: (self.valid & Self::REQUESTED != 0).then_some(self.requested),
+            accepted: (self.valid & Self::ACCEPTED != 0).then_some(Sample {
+                value: self.accepted,
+                epoch,
+                sequence: self.accepted_sequence,
+            }),
+            observed: (self.valid & Self::OBSERVED != 0).then_some(Sample {
+                value: self.observed,
+                epoch,
+                sequence: self.observed_sequence,
+            }),
+        }
+    }
+
+    fn request(&mut self, value: u32) {
+        self.requested = value;
+        self.valid |= Self::REQUESTED;
+    }
+
+    fn accept(&mut self, value: u32, sequence: u64) {
+        self.accepted = value;
+        self.accepted_sequence = sequence;
+        self.valid |= Self::ACCEPTED;
+    }
+
+    fn observe(&mut self, value: u32, sequence: u64) {
+        self.observed = value;
+        self.observed_sequence = sequence;
+        self.valid |= Self::OBSERVED;
+    }
+
+    fn invalidate_evidence(&mut self) {
+        self.valid &= !(Self::ACCEPTED | Self::OBSERVED);
+    }
+
+    fn invalidate_observation(&mut self) {
+        self.valid &= !Self::OBSERVED;
+    }
+}
+
 /// Exclusive bus owner. Fixed topology and fixed timing for its lifetime.
 /// The application must keep ENN high and independently establish a stable
 /// topology, initial electrical quiescence and the adapter timing contract.
@@ -126,7 +196,7 @@ pub struct Bus<U> {
     state: State,
     epoch: u64,
     sequence: u64,
-    shadows: [[Shadow; 24]; 4],
+    shadows: [[StoredShadow; 24]; 4],
     initial_reset: [Option<bool>; 4],
 }
 
@@ -164,7 +234,7 @@ impl<U: Uart> Bus<U> {
             state: State::Uninitialized,
             epoch: 0,
             sequence: 0,
-            shadows: [[Shadow::EMPTY; 24]; 4],
+            shadows: [[StoredShadow::EMPTY; 24]; 4],
             initial_reset: [None; 4],
         })
     }
@@ -214,7 +284,7 @@ impl<U: Uart> Bus<U> {
             return None;
         }
         let slot = Self::slot(register)?;
-        Some(self.shadows[usize::from(address.get())][slot])
+        Some(self.shadows[usize::from(address.get())][slot].snapshot(self.epoch))
     }
 
     /// Reset flag recorded on the first GSTAT read in the current attempt.
@@ -225,39 +295,28 @@ impl<U: Uart> Bus<U> {
         self.initial_reset[usize::from(address.get())]
     }
 
-    fn sample(&self, value: u32) -> Sample {
-        Sample {
-            value,
-            epoch: self.epoch,
-            sequence: self.sequence,
-        }
-    }
-
     fn record_observed(&mut self, address: Address, register: u8, value: u32) {
         if let Some(slot) = Self::slot(register) {
-            let sample = self.sample(value);
-            self.shadows[usize::from(address.get())][slot].observed = Some(sample);
+            self.shadows[usize::from(address.get())][slot].observe(value, self.sequence);
         }
     }
 
     fn record_requested(&mut self, address: Address, register: u8, value: u32) {
         if let Some(slot) = Self::slot(register) {
-            self.shadows[usize::from(address.get())][slot].requested = Some(value);
+            self.shadows[usize::from(address.get())][slot].request(value);
         }
     }
 
     fn record_accepted(&mut self, address: Address, register: u8, value: u32) {
         if let Some(slot) = Self::slot(register) {
-            let sample = self.sample(value);
-            self.shadows[usize::from(address.get())][slot].accepted = Some(sample);
+            self.shadows[usize::from(address.get())][slot].accept(value, self.sequence);
         }
     }
 
     fn invalidate(&mut self) {
         for node in &mut self.shadows {
             for shadow in node {
-                shadow.accepted = None;
-                shadow.observed = None;
+                shadow.invalidate_evidence();
             }
         }
         self.state = State::Recovering;
@@ -265,7 +324,7 @@ impl<U: Uart> Bus<U> {
 
     fn invalidate_observations(&mut self, address: Address) {
         for shadow in &mut self.shadows[usize::from(address.get())] {
-            shadow.observed = None;
+            shadow.invalidate_observation();
         }
     }
 
@@ -370,7 +429,7 @@ impl<U: Uart> Bus<U> {
         }
         self.epoch = self.epoch.checked_add(1).ok_or(BusError::EpochExhausted)?;
         self.sequence = 0;
-        self.shadows = [[Shadow::EMPTY; 24]; 4];
+        self.shadows = [[StoredShadow::EMPTY; 24]; 4];
         self.initial_reset = [None; 4];
         self.state = State::Initializing;
         let result = self.initialize_inner(&mut Session::new(budget));
@@ -2424,5 +2483,52 @@ mod verified_tests {
         let model = bus.transport.into_inner();
         assert_eq!(model.counter[0], 3);
         assert!(!model.frames.iter().any(|frame| frame.1 == 0x72));
+    }
+}
+
+#[cfg(test)]
+mod stored_shadow_tests {
+    use super::*;
+
+    #[test]
+    fn tmc24_storage_preserves_all_validity_combinations_and_full_sequences() {
+        for epoch in [1, u64::MAX] {
+            for sequence in [0, 1, u64::MAX] {
+                for mask in 0..8 {
+                    let mut stored = StoredShadow::EMPTY;
+                    let mut expected = Shadow::default();
+                    if mask & 1 != 0 {
+                        stored.request(0);
+                        expected.requested = Some(0);
+                    }
+                    if mask & 2 != 0 {
+                        stored.accept(u32::MAX, sequence);
+                        expected.accepted = Some(Sample {
+                            value: u32::MAX,
+                            epoch,
+                            sequence,
+                        });
+                    }
+                    if mask & 4 != 0 {
+                        stored.observe(0, u64::MAX - sequence);
+                        expected.observed = Some(Sample {
+                            value: 0,
+                            epoch,
+                            sequence: u64::MAX - sequence,
+                        });
+                    }
+                    assert_eq!(stored.snapshot(epoch), expected);
+                    stored.invalidate_observation();
+                    expected.observed = None;
+                    assert_eq!(stored.snapshot(epoch), expected);
+                    stored.invalidate_evidence();
+                    expected.accepted = None;
+                    assert_eq!(stored.snapshot(epoch), expected);
+                    // A fresh epoch cannot re-label old evidence. Initialize
+                    // replaces each stored slot with EMPTY before reuse.
+                    assert_eq!(StoredShadow::EMPTY.snapshot(epoch), Shadow::default());
+                }
+            }
+        }
     }
 }
