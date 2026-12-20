@@ -93,7 +93,10 @@ pub enum StepTime {
     Saturated,
 }
 
-/// Input frequency in milli-STEP pulses/s at selected microstep resolution.
+/// Input frequency in milli-microstep events/s at selected resolution.
+/// For STEP/DIR with DEDGE=0 this equals the full pulse-cycle frequency;
+/// with DEDGE=1 each rising and falling edge is an event (twice the cycle
+/// frequency). VACTUAL speeds refer to internal microstep events directly.
 /// Floor to whole clocks, saturate at the documented standstill code.
 pub fn step_time(
     step_millihz: u64,
@@ -146,7 +149,10 @@ pub fn threshold(
     u32::try_from(count).map_err(|_| ConversionError::AboveMaximum)
 }
 
-/// Nominal switching input STEP frequency, Hz, before hysteresis.
+/// Nominal switching microstep-event frequency, Hz, before hysteresis.
+/// Datasheet p. 28 gives the lower TSTEP comparison as (code * 15/16) - 1;
+/// this corresponds to the higher switching velocity. No hysteresis
+/// correction or hardware integer rounding is applied by this helper.
 pub fn threshold_step_hz(
     code: u32,
     clock_hz: u32,

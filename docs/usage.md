@@ -76,6 +76,16 @@ On communication or reset failure, inhibit motion independently of UART,
 inspect the error, and use bounded recover followed by initialize. Recovery
 does not restore motor settings or movement. Explicitly reapply configuration
 and reauthorize motion. A Faulted bus requires external reinitialization
-with established quiescence. Never blindly retry an uncertain write.
+with established quiescence. Consume the instance with
+`Bus::into_transport` to regain ownership if needed; this performs no
+cancellation, quiescence check, reset or motion inhibition. A fresh Bus
+starts a new evidence lifetime, and old epoch values cannot be compared
+across instances. Never blindly retry an uncertain write.
+`Ready` describes communication, not motor readiness.
+`clear_status` confirms acceptance of a GSTAT W1C command; a persisting
+fault can leave drv_err set. Consult the observed GSTAT or fresh diagnostics.
+Threshold and TSTEP helper frequencies count effective microstep events:
+with DEDGE=1 that is twice the full STEP pulse-cycle frequency. The
+threshold helpers use nominal counts, not hysteresis-adjusted counts.
 
 The full simulated lifecycle is exercised by tests/integration.rs.

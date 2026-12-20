@@ -50,11 +50,12 @@ Bus states: Uninitialized, Initializing, Ready, Recovering, Faulted. Application
 
 1. Write NODECONF (0x03, write-only) with SENDDELAY=2 and reserved bits zero to each node, without preceding IFCNT reads. These are deliberately unverified writes, not confirmed configuration.
 2. Before any initialization read, arm RX before transmitting the request (or demonstrate RX readiness no later than the earliest possible 8-bit response start, using minimum bit time and worst turnaround). The receiver must capture the full first start bit even if the bootstrap write was lost. Handle request echo explicitly. An adapter that cannot guarantee this is unsupported.
-3. For each node invalidate previous accepted/observed state and read GSTAT. Record the initial reset flag; if set, issue one explicit GSTAT W1C command with only the reset bit set. Read GSTAT again and require reset clear. Do not automatically replay the W1C command if its outcome is uncertain; abort initialization and report the uncertainty.
-4. Read IFCNT as baseline, write NODECONF with SENDDELAY=2 exactly once, read IFCNT again and require modulo-256 delta exactly one. Read GSTAT again and require reset still clear. Never clear GSTAT during or after this verification to make it pass. Any observed reset, missing node, invalid reply, unexpected counter delta or unmet guard aborts initialization.
-5. After all nodes pass, perform a final guarded GSTAT sweep of every configured node. After the final guard and drain complete, enter Ready. This establishes confirmed NODECONF acceptance under the documented no-reset/no-other-writer assumptions, not physical timing measurement or motor readiness.
+3. Read IOIN (0x06) from every configured node; require VERSION=0x21 and MS1/MS2 matching the requested address (MS1 is the low bit). On missing/invalid response or mismatch abort before the GSTAT clears. This validates observed logical identity only: identical simultaneous replies and duplicate physical address straps cannot be excluded.
+4. For each node invalidate previous accepted/observed state and read GSTAT. Record the initial reset flag; if set, issue one explicit GSTAT W1C command with only the reset bit set. Read GSTAT again and require reset clear. Do not automatically replay the W1C command if its outcome is uncertain; abort initialization and report the uncertainty.
+5. Read IFCNT as baseline, write NODECONF with SENDDELAY=2 exactly once, read IFCNT again and require modulo-256 delta exactly one. Read GSTAT again and require reset still clear. Never clear GSTAT during or after this verification to make it pass. Any observed reset, missing node, invalid reply, unexpected counter delta or unmet guard aborts initialization.
+6. After all nodes pass, perform a final guarded GSTAT sweep of every configured node. After the final guard and drain complete, enter Ready. This establishes confirmed NODECONF acceptance under the documented no-reset/no-other-writer assumptions, not physical timing measurement or motor readiness.
 
-Throughout steps 1–5 apply the full conservative guard after **every** transmission, including writes and probes, before **any** next transmission (even to the same node): use T + 280 B + G + M + L with idle and complete drain as above. Parse expected echo/reply within the bounded window before draining residual bytes; invalid or missing responses abort rather than being hidden by drainage. This also covers other nodes' parser recovery after short-delay replies. No ordinary transaction is permitted until all nodes are confirmed. A failed initialization leaves the bus non-Ready; perform bounded recovery and require explicit restart, or Faulted if quiescence cannot be established. The missed-bootstrap case may proceed only if the subsequent guarded verification succeeds. Bench qualification must observe the earliest reply, actual SENDDELAY and recovery at both nodes.
+Throughout steps 1–6 apply the full conservative guard after **every** transmission, including writes and probes, before **any** next transmission (even to the same node): use T + 280 B + G + M + L with idle and complete drain as above. Parse expected echo/reply within the bounded window before draining residual bytes; invalid or missing responses abort rather than being hidden by drainage. This also covers other nodes' parser recovery after short-delay replies. No ordinary transaction is permitted until all nodes are confirmed. A failed initialization leaves the bus non-Ready; perform bounded recovery and require explicit restart, or Faulted if quiescence cannot be established. The missed-bootstrap case may proceed only if the subsequent guarded verification succeeds. Bench qualification must observe the earliest reply, actual SENDDELAY and recovery at both nodes.
 
 An unexpected reset indication, lost communication or ambiguous attribution exits Ready. Invalidate affected state and repeat the entire bootstrap across the configured topology after recovery. A reset that is asynchronous and unobservable cannot be excluded purely by UART; ordinary operation assumes stable supplies and no reset during a transaction, and the adapter/application must detect or prevent violations where stronger guarantees are required. Probes and recovery cannot guarantee lossless operation during arbitrary repeated resets. No motor activation is authorized by initialization alone.
 
@@ -96,7 +97,14 @@ Accepted records the acknowledged datagram, not proof of effective
 pin-dependent configuration. Pin states and power must remain stable
 during transactions; the adapter must establish timing bounds over
 all supported clock/configuration changes, including FACTORY_CONF.
-Physical readback semantics remain a TMC-12 verification item.
+The prepared configuration path additionally verifies en_SpreadCycle
+against the requested mode under its stable-SPREAD-low precondition.
+An ordinary GCONF write retains the conservative mask. Physical readback
+semantics remain a hardware verification item.
+FACTORY_CONF is a volatile expert trim override: FCLKTRIM affects oscillator
+timing (without a guaranteed frequency span), OTTRIM changes temperature
+thresholds. Preserve factory trim by default. A confirmed UART write is
+not proof that timing bounds or thermal protections are suitable.
 
 Before the target write has potentially produced effects, return the
 original error. A successful zero-count adapter write establishes no

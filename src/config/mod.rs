@@ -15,7 +15,11 @@ use crate::{
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ChopperMode {
     SpreadCycle,
-    StealthChop { upper_step_millihz: Option<u64> },
+    /// Upper nominal velocity in milli-microstep events/s; twice the STEP
+    /// cycle frequency with DEDGE=1. None disables the threshold.
+    StealthChop {
+        upper_step_millihz: Option<u64>,
+    },
 }
 
 /// STEP input or internal velocity generator selected by later explicit command.
@@ -52,6 +56,7 @@ pub struct MotorConfig {
 /// A zero SEMIN disables CoolStep but not StallGuard.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct StallConfig {
+    /// Lower nominal velocity in milli-microstep events/s, not cycles/s.
     pub lower_step_millihz: u64,
     pub sensitivity: u8,
     pub coolconf: Coolconf,

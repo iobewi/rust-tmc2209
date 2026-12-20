@@ -23,9 +23,12 @@ use rust_tmc2209::{
 };
 
 // Reuse the qualified bench timing hypotheses and one-shot BOOT gate.
+#[path = "../basic_session.rs"]
+mod basic_session;
 #[allow(dead_code)]
 #[path = "../motion_plan.rs"]
 mod motion_plan;
+use basic_session::Action;
 #[allow(dead_code)]
 #[path = "../uart_profile.rs"]
 mod uart_profile;
@@ -132,7 +135,8 @@ fn main() -> ! {
             reference: Reference::Internal,
             clock_hz: 12_000_000,
             run_rms_microamps: 300_000,
-            hold_rms_microamps: 150_000,
+            // Keep CS at IRUN during the stationary AT1 opportunity.
+            hold_rms_microamps: 300_000,
             microsteps: 16,
             interpolate: true,
             reverse: false,
@@ -148,6 +152,14 @@ fn main() -> ! {
         }
         .prepare(),
     );
+    // AT1/AT2 autoscaling prerequisites, checked before enabling.
+    if config.run().code < 8
+        || config.hold().code != config.run().code
+        || config.pwmconf().pwm_autoscale() != 1
+        || config.pwmconf().pwm_autograd() != 1
+    {
+        halt();
+    }
     for address in addresses {
         checked(bus.apply_config(address, &config, budget(10_000_000)));
     }
@@ -175,6 +187,9 @@ fn main() -> ! {
 
     // Recheck both nodes while inhibited before activation.
     for address in addresses {
+        if button.is_low() {
+            halt();
+        }
         let sample = checked(bus.diagnostics(address, budget(5_000_000)));
         let raw = sample.raw();
         let driver = raw.driver_status();
@@ -203,41 +218,50 @@ fn main() -> ! {
         halt();
     }
 
-    // 5. Run at 5 rpm, then wait about two seconds after both confirmations.
-    // No logging or unchecked error path while enabled.
-    left_enable.set_low();
-    right_enable.set_low();
-    let result: Result<bool, BusError<EspError>> = (|| {
-        for address in addresses {
-            if button.is_low() {
-                return Ok(false);
+    // 5. After fresh BOOT authorization, enable with STEP low and VACTUAL=0.
+    // Give AT1 a stationary opportunity at IRUN, then require compatible
+    // electrical diagnostic indications before any nonzero velocity command.
+    // Keep diagnostics/logging distinct: no console output while enabled.
+    let mut stationary = [None; 2];
+    let result: Result<bool, BusError<EspError>> = basic_session::execute(armed, |action| {
+        match action {
+            Action::Continue => return Ok(!button.is_low()),
+            Action::Enable => {
+                left_enable.set_low();
+                right_enable.set_low();
             }
-            bus.write(address, run, budget(200_000))?;
-        }
-        for _ in 0..2_000 {
-            if button.is_low() || !wait_ms() {
-                return Ok(false);
+            Action::WaitMillisecond => return Ok(wait_ms()),
+            Action::CheckStationary(index) => {
+                let raw = bus.diagnostics(addresses[index], budget(200_000))?.raw();
+                stationary[index] = Some(raw);
+                return Ok(basic_session::stationary_indications(
+                    raw,
+                    addresses[index],
+                    config.run().code,
+                ));
             }
+            Action::Run(index) => bus.write(addresses[index], run, budget(200_000))?,
+            Action::Inhibit => {
+                left_enable.set_high();
+                right_enable.set_high();
+            }
+            Action::Clear(index) => bus.write(addresses[index], zero, budget(200_000))?,
         }
         Ok(true)
-    })();
+    });
 
-    // 6. Always inhibit first, even if a write was uncertain.
-    left_enable.set_high();
-    right_enable.set_high();
+    // The dwell and sequential register indications are not proof of AT1,
+    // AT2, or rotor position. At 5 rpm AT2 is not established.
+    for (index, sample) in stationary.iter().enumerate() {
+        if let Some(raw) = sample {
+            let pwm = raw.pwm_status();
+            println!("AT1 opportunity node={} PWM_OFS_AUTO={} PWM_GRAD_AUTO={} PWM_SCALE_SUM={} PWM_SCALE_AUTO={}",
+                index, pwm.offset_auto, pwm.gradient_auto, pwm.scale_sum, pwm.scale_auto);
+        }
+    }
     match result {
-        Err(error) => {
-            println!("Motion error: {:?}", error);
-            // Do not retry or write on a potentially uncertain bus.
-            halt();
-        }
-        Ok(completed) => {
-            // Normal stop or local abort: clear the velocity while inhibited.
-            for address in addresses {
-                checked(bus.write(address, zero, budget(200_000)));
-            }
-            println!("Stopped; completed={}", completed);
-        }
+        Err(error) => println!("Session error: {:?}", error),
+        Ok(completed) => println!("Stopped; completed={}", completed),
     }
     halt()
 }

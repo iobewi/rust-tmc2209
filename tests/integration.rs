@@ -25,9 +25,9 @@ struct Model {
 impl Default for Model {
     fn default() -> Self {
         let mut words = [[0; 128]; 2];
-        for node in &mut words {
+        for (address, node) in words.iter_mut().enumerate() {
             node[1] = 1;
-            node[6] = 0x21000001;
+            node[6] = 0x21000001 | ((address as u32) << 2);
             node[0x41] = 200;
         }
         Self {
