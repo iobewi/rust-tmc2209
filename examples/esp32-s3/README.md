@@ -23,7 +23,7 @@ wheels. The firmware configures both nodes while inhibited, then waits for
 a fresh BOOT press/release. It enables both drivers at zero commanded
 velocity, with STEP held low and IHOLD=IRUN, then waits at least 200 ms
 while sampling BOOT. This gives StealthChop2 AT1 a stationary opportunity
-(datasheet pp. 35, 38–39, 43). Sequential diagnostics must indicate
+(datasheet pp. 35, 38–39, 42). Sequential diagnostics must indicate
 standstill, StealthChop, CS_ACTUAL=IRUN, PWM_SCALE_AUTO=0, expected pins
 and no indicated reset/fault before either nonzero command. It then
 commands 5 rpm, waits approximately two
