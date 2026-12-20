@@ -5,6 +5,11 @@
 Base: `9e2eac6ffb786f99bb8584c083d0ed51d34940ed` (main after TMC-24).
 Original PR head: `21f90879a461adb6ce04d9701eba432f586c52ae`.
 Updated with main before implementation. C18, C19 and TMC-24 M13/M14 only.
+Code candidate remote: `fc3a45dc6bb83c10f78d78ff9ba36b45957a4a30`.
+Local tested commit: `1758675db2b316b98ef0beab74f130d64d700583`.
+Both full Git trees: `ee04aa5d68f013f2db05bb1bb144e531289b53c4`.
+Remote fetched and verified identical by git diff. The subsequent
+documentation/evidence-only commit changes no build or test input.
 
 ## C18 — package
 
@@ -25,9 +30,10 @@ parser tests are distributed; seven tests dependent on actual ESP UART
 profiles stay in Git. All nine names and assertions are preserved.
 No driver source or lockfile changes. No change to version/license/publication.
 
-[Archive manifest](tmc-25/package-list.txt) lists 52 files;
-[tracked baseline exclusions](tmc-25/excluded-tracked-baseline.txt) lists
-the files tracked before evidence was added which are not distributed.
+[Archive contents](tmc-25/package-list.txt) list 52 files;
+[normalized Cargo manifest](tmc-25/package-normalized-Cargo.toml) confirms publish=false;
+[tracked exclusions](tmc-25/excluded-tracked-baseline.txt) lists
+the tracked files (including evidence) which are not distributed.
 Cargo generated its normalized manifest and VCS metadata.
 The archive is 475.8 KiB uncompressed / 103.7 KiB compressed in the
 local run; metadata paths may change sizes slightly. The package
@@ -68,9 +74,32 @@ qualification-bin isolation. No build cache used on GitHub Actions.
 Functional reproducibility is required; bitwise reproducibility has not
 been established.
 
-Local toolchain installation and Xtensa matrix evidence are in progress
-at the time of this implementation commit. Clean hosted CI and
-independent qualification are not yet claimed.
+Clean local installation from the three pinned, SHA-256 verified
+release archives into an empty directory with an isolated rustup home:
+PASS, [installation log](tmc-25/install-clean.txt). Offline installation
+took about 1 min 43 s. The full [Xtensa matrix](tmc-25/xtensa-checks.txt)
+ran from fresh build directories using the same qualified tools; 71 ELF
+artifact validations across all configurations, including the two
+explicit selections and nine bins in uart-qualification. All strict
+Clippy checks passed. The 71 historical RWX linker warnings were retained
+and no linker error occurred. Local elapsed time approximately 4 min 41 s
+for the entire matrix, including initial dependency compilation; one job
+uses the same Cargo target directory for compatible dependencies rather
+than rebuilding the full dependency graph for every feature. Each Cargo
+artifact ledger is checked independently; dedicated bins are absent
+from normal configurations. GitHub clean CI run
+[317](https://github.com/iobewi/rust-tmc2209/actions/runs/50659083826)
+on the exact code candidate: both jobs completed SUCCESS.
+[Host/package job](https://github.com/iobewi/rust-tmc2209/actions/runs/50659083826/job/156317607446)
+completed in about 26 s including both mutation detections;
+[Xtensa job](https://github.com/iobewi/rust-tmc2209/actions/runs/50659083826/job/156317607195)
+completed in about 4 min 7 s including clean toolchain installation,
+71 linked ELF checks, ten feature profiles and 71 historical RWX
+warnings. Both jobs emitted a GitHub runner Node.js 20 deprecation
+warning for the SHA-pinned checkout v4 action; the runner used Node 24.
+This did not prevent success. The report-only commit may trigger a
+further CI run; it does not change compiled inputs. Independent
+qualification is pending.
 
 ## Qualification ledger
 
@@ -78,7 +107,8 @@ independent qualification are not yet claimed.
 |---|---|
 | A01–A08 | PASS local, see isolated package report |
 | A09 | PASS, complete checkout 181 tests debug/release |
-| B01–B08 | Pending complete clean installation, matrix, and hosted CI |
+| B01–B07 | PASS local, fresh installation and all builds/ELF checks |
+| B08 | PASS, clean hosted CI run 317, both jobs successful |
 | C01–C04 | PASS local, original oracle and two assertion-failing mutations |
 | D01–D03 | PASS local, no production source change; 180 retained; publish=false |
 
