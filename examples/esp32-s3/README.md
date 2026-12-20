@@ -97,8 +97,8 @@ candidate before reconnecting them.
 
 ## Build and run the read-only probe
 
-Install the Espressif Rust toolchain using espup, source its export script,
-and install espflash. From this directory:
+Install the exact qualified [Espressif Rust and GNU Xtensa toolchain](../../docs/reproducible-builds.md).
+Install espflash separately only for authorized hardware use. From this directory:
 
     cargo +esp build --release --locked --bin tmc2209-s3-probe
     espflash save-image --chip esp32s3 target/xtensa-esp32s3-none-elf/release/tmc2209-s3-probe probe.bin

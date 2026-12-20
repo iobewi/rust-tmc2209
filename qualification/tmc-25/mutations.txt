@@ -1,0 +1,46 @@
+
+running 1 test
+test independent_four_node_epoch_isolation ... FAILED
+
+failures:
+
+failures:
+    independent_four_node_epoch_isolation
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling rust-tmc2209 v0.1.0 (/tmp/tmp58qoc4jv/M13)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.66s
+     Running tests/independent_tmc24.rs (target/debug/build/rust-tmc2209/78f3ac660a669c8b/out/independent_tmc24-78f3ac660a669c8b)
+
+thread 'independent_four_node_epoch_isolation' (152) panicked at tests/independent_tmc24.rs:259:9:
+assertion `left == right` failed
+  left: Some(Shadow { requested: Some(256), accepted: Some(Sample { value: 256, epoch: 1, sequence: 1 }), observed: Some(Sample { value: 128, epoch: 1, sequence: 8 }) })
+ right: Some(Shadow { requested: Some(264), accepted: Some(Sample { value: 264, epoch: 1, sequence: 3 }), observed: Some(Sample { value: 130, epoch: 1, sequence: 6 }) })
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+error: test failed, to rerun pass `--test independent_tmc24`
+
+M13 DETECTED by original four-node oracle
+
+running 1 test
+test independent_four_node_epoch_isolation ... FAILED
+
+failures:
+
+failures:
+    independent_four_node_epoch_isolation
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Compiling rust-tmc2209 v0.1.0 (/tmp/tmp58qoc4jv/M14)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.25s
+     Running tests/independent_tmc24.rs (target/debug/build/rust-tmc2209/78f3ac660a669c8b/out/independent_tmc24-78f3ac660a669c8b)
+
+thread 'independent_four_node_epoch_isolation' (299) panicked at tests/independent_tmc24.rs:294:9:
+assertion `left == right` failed
+  left: Some(Shadow { requested: Some(265), accepted: None, observed: None })
+ right: Some(Shadow { requested: None, accepted: None, observed: None })
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+error: test failed, to rerun pass `--test independent_tmc24`
+
+M14 DETECTED by original four-node oracle

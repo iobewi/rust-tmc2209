@@ -1,0 +1,561 @@
+publish = false
+warning: manifest has no license, license-file, documentation, homepage or repository
+  |
+  = note: see https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info
+.cargo_vcs_info.json
+Cargo.lock
+Cargo.toml
+Cargo.toml.orig
+README.md
+docs/architecture.md
+docs/esp-integration.md
+docs/esp-s3-uart-gpio.md
+docs/references.md
+docs/reproducible-builds.md
+docs/usage.md
+rust-toolchain.toml
+src/adapter/echo_capture.rs
+src/adapter/esp.rs
+src/adapter/mod.rs
+src/adapter/probe_frame.rs
+src/adapter/qualification.rs
+src/adapter/qualification_model.rs
+src/adapter/request.rs
+src/adapter/rx.rs
+src/adapter/tx.rs
+src/address.rs
+src/bus.rs
+src/config/mod.rs
+src/crc.rs
+src/datagram.rs
+src/decoder.rs
+src/diagnostics/mod.rs
+src/driver.rs
+src/helpers/current.rs
+src/helpers/microsteps.rs
+src/helpers/mod.rs
+src/helpers/timing.rs
+src/helpers/velocity.rs
+src/lib.rs
+src/registers/mod.rs
+src/transport.rs
+tests/config.rs
+tests/diagnostics.rs
+tests/esp_echo.rs
+tests/helpers.rs
+tests/independent_tmc24.rs
+tests/integration.rs
+tests/protocol.rs
+tests/registers.rs
+tests/tmc24_datasheet.rs
+tests/transport.rs
+tests/uart_qualification.rs
+tests/uart_request.rs
+tests/uart_rx.rs
+tests/uart_rx_reset.rs
+tests/uart_tx.rs
+warning: manifest has no license, license-file, documentation, homepage or repository
+  |
+  = note: see https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info
+   Packaging rust-tmc2209 v0.1.0 (/workspace/scratch/ede5f4b5ef9c/repo)
+warning: ignoring test `basic_session` as `tests/basic_session.rs` is not included in the published package
+warning: ignoring test `bench_profiles` as `tests/bench_profiles.rs` is not included in the published package
+warning: ignoring test `console_order` as `tests/console_order.rs` is not included in the published package
+warning: ignoring test `motion_plan` as `tests/motion_plan.rs` is not included in the published package
+warning: ignoring test `uart_profile` as `tests/uart_profile.rs` is not included in the published package
+warning: ignoring test `uart_request_profiles` as `tests/uart_request_profiles.rs` is not included in the published package
+warning: ignoring test `vibration_plan` as `tests/vibration_plan.rs` is not included in the published package
+    Packaged 52 files, 475.8KiB (103.7KiB compressed)
+   Verifying rust-tmc2209 v0.1.0 (/workspace/scratch/ede5f4b5ef9c/repo)
+   Compiling rust-tmc2209 v0.1.0 (/tmp/tmp.JzweEyjSC2/package-target/package/rust-tmc2209-0.1.0)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.67s
+publish = false
+rust-tmc2209 v0.1.0 (/tmp/tmp.JzweEyjSC2/extracted/rust-tmc2209-0.1.0)
+   Compiling rust-tmc2209 v0.1.0 (/tmp/tmp.JzweEyjSC2/extracted/rust-tmc2209-0.1.0)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.39s
+     Running unittests src/lib.rs (/tmp/tmp.JzweEyjSC2/archive-target/debug/build/rust-tmc2209/8f3695d8a5a68d26/out/rust_tmc2209-8f3695d8a5a68d26)
+
+running 37 tests
+test bus::stored_shadow_tests::tmc24_storage_preserves_all_validity_combinations_and_full_sequences ... ok
+test bus::tests::cumulative_budget ... ok
+test bus::tests::recovery_and_fault_latch ... ok
+test bus::tests::topology_and_bootstrap ... ok
+test bus::tests::duplicate_topology_rejected ... ok
+test bus::tests::probes_are_guarded ... ok
+test bus::verified_tests::diagnostics_cumulative_budget ... ok
+test bus::verified_tests::initialize_all_then_typed_transactions ... ok
+test bus::verified_tests::lost_write_blocks_ready_and_invalidates ... ok
+test bus::verified_tests::ordinary_write_mismatch_and_w1c_policy ... ok
+test bus::verified_tests::regression_final_reset_sweep ... ok
+test bus::verified_tests::regression_ifcnt_reserved ... ok
+test bus::verified_tests::regression_pin_dependent_readback ... ok
+test bus::verified_tests::regression_senddelay_and_empty_w1c ... ok
+test bus::verified_tests::regression_target_tx_uncertainty ... ok
+test bus::verified_tests::reset_after_write_is_uncertain ... ok
+test bus::verified_tests::tmc21_cancel_pending_and_recovery_budget ... ok
+test bus::verified_tests::config_sequence_exhaustion_invalidates_partial_application ... ok
+test bus::verified_tests::config_shared_budget ... ok
+test bus::verified_tests::diagnostic_acquisition_order_and_evidence ... ok
+test bus::verified_tests::tmc21_late_cancel ... ok
+test bus::verified_tests::diagnostics_abort_without_publishing ... ok
+test bus::verified_tests::config_order_and_other_node ... ok
+test bus::verified_tests::config_preflight_and_partial_failure ... ok
+test bus::verified_tests::tmc21_nominal_and_corrupt_reply ... ok
+test bus::verified_tests::tmc21_surplus_absent ... ok
+test bus::verified_tests::tmc23_transcript_missing_node_blocks_initialization ... ok
+test bus::verified_tests::transcript_initializes_and_verifies_typed_write ... ok
+test bus::verified_tests::counter_wrap_and_all_deltas ... ok
+test bus::verified_tests::transcript_rejects_malformed_reads_and_requires_recovery ... ok
+test bus::verified_tests::transcript_write_failure_is_uncertain_and_never_replayed ... ok
+test bus::verified_tests::tmc23_identity_rejects_bad_version_address_and_absence ... ok
+test bus::verified_tests::tmc23_accepted_w1c_can_leave_live_fault ... ok
+test bus::verified_tests::tmc21_surplus_present ... ok
+test bus::verified_tests::tmc23_config_rejects_mode_mismatch_with_spread_low ... ok
+test bus::verified_tests::tmc21_truncated_reply ... ok
+test bus::verified_tests::tmc21_surplus_write_uncertain ... ok
+
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/config.rs (/tmp/tmp.JzweEyjSC2/archive-target/debug/build/rust-tmc2209/96a61cc2afeb5f3d/out/config-96a61cc2afeb5f3d)
+
+running 7 tests
+test automatic_offset_tuning_requires_powerdown ... ok
+test prepare_motion_modes ... ok
+test prepare_physical_words ... ok
+test reject_inconsistent_configuration ... ok
+test zero_hold_code_freewheel_is_excluded_in_stealthchop ... ok
+test stall_window_and_coolstep_current ... ok
+test tmc23_double_edge_keeps_event_units_for_both_thresholds ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/diagnostics.rs (/tmp/tmp.JzweEyjSC2/archive-target/debug/build/rust-tmc2209/f1b280f4da9ba02e/out/diagnostics-f1b280f4da9ba02e)
+
+running 5 tests
+test driver_flags_and_current_scale ... ok
+test global_status_flags ... ok
+test pin_flags ... ok
+test sequencer_and_pwm_codes ... ok
+test stall_encoding_and_step_saturation ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/esp_echo.rs (/tmp/tmp.JzweEyjSC2/archive-target/debug/build/rust-tmc2209/bc1e705acd3632d0/out/esp_echo-bc1e705acd3632d0)
+
+running 3 tests
+test collects_during_transmission_and_waits_for_delivery ... ok
+test refuses_a_missed_window_even_after_prior_capture ... ok
+test rejects_overrun_regression_and_arithmetic_overflow ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/helpers.rs (/tmp/tmp.JzweEyjSC2/archive-target/debug/build/rust-tmc2209/caa3fdc1f95a35df/out/helpers-caa3fdc1f95a35df)
+
+running 10 tests
+test all_mres_codes ... ok
+test current_analog_scaling ... ok
+test current_nominal_and_limits ... ok
+test delay_and_threshold ... ok
+test full_scale_fractional_limits ... ok
+test vsense_bit_mapping ... ok
+test tmc23_reference_vectors ... ok
+test tmc23_maximum_threshold_and_saturated_step_time ... ok
+test velocity_direction_and_units ... ok
+test velocity_setting_invariants ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/independent_tmc24.rs (/tmp/tmp.JzweEyjSC2/archive-target/debug/build/rust-tmc2209/78f3ac660a669c8b/out/independent_tmc24-78f3ac660a669c8b)
+
+running 1 test
+test independent_four_node_epoch_isolation ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/integration.rs (/tmp/tmp.JzweEyjSC2/archive-target/debug/build/rust-tmc2209/ff317d841848b380/out/integration-ff317d841848b380)
+
+running 6 tests
+test fixed_adapter_profile_is_checked_before_bus_io ... ok
+test tmc24_public_mirror_provenance_across_epochs ... ok
+test tmc24_uncertain_write_and_recovery_budget ... ok
+test public_api_lifecycle ... ok
+test tmc24_budget_boundaries_and_actual_calls ... ok
+test tmc24_echo_modes_and_stage_caps ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running tests/protocol.rs (/tmp/tmp.JzweEyjSC2/archive-target/debug/build/rust-tmc2209/afbf58728eeaf11a/out/protocol-afbf58728eeaf11a)
+
+running 7 tests
+test overlapping_sync_and_noise ... ok
+test malformed_frames_and_recovery ... ok
+test truncated_reset_and_consecutive_frames ... ok
+test address_and_register_domains ... ok
+test every_fragmentation_partition ... ok
+test exact_requests_and_otp_exclusion ... ok
+test crc_exhaustive_single_and_double_bytes ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+     Running tests/registers.rs (/tmp/tmp.JzweEyjSC2/archive-target/debug/build/rust-tmc2209/6a453ceffa0a8a5d/out/registers-6a453ceffa0a8a5d)
+
+running 8 tests
+test chopconf_combinations ... ok
+test complete_addresses ... ok
+test observation_preserves_bits_and_write_revalidates ... ok
+test otp_and_reset_evidence ... ok
+test permission_and_reserved_bits ... ok
+test signed_fields ... ok
+test tmc23_factory_trim_expert_encoded_fields ... ok
+test stallguard_observation_domain ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/tmc24_datasheet.rs (/tmp/tmp.JzweEyjSC2/archive-target/debug/build/rust-tmc2209/a3dffac6b4e0a32e/out/tmc24_datasheet-a3dffac6b4e0a32e)
+
+running 3 tests
+test tmc24_literal_uart_vectors ... ok
+test tmc24_physical_vectors_and_rounding_boundaries ... ok
+test tmc24_write_masks_from_register_tables ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/transport.rs (/tmp/tmp.JzweEyjSC2/archive-target/debug/build/rust-tmc2209/8a3c2c1452b11d03/out/transport-8a3c2c1452b11d03)
+
+running 16 tests
+test adapter_errors_and_counts ... ok
+test bounded_zero_progress ... ok
+test deadline_after_operation ... ok
+test echo_mismatch ... ok
+test echo_requires_proven_end ... ok
+test tmc21_delayed_tail_at_delivery_boundary ... ok
+test tmc21_nominal_boundary_oracles ... ok
+test transcript_exact_length_prefix_and_completion_boundary ... ok
+test transcript_never_accepts_early_unsupported_or_unbounded_completion ... ok
+test truncated_echo_cannot_consume_reply ... ok
+test tmc21_clock_equal_max_and_wrap ... ok
+test timing_checked ... ok
+test short_io_and_echo ... ok
+test physical_completion_and_drain ... ok
+test tmc21_clock_within_primitive_and_latched ... ok
+test tmc21_clock_between_primitives ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/uart_qualification.rs (/tmp/tmp.JzweEyjSC2/archive-target/debug/build/rust-tmc2209/62bcc1d51b4f2c38/out/uart_qualification-62bcc1d51b4f2c38)
+
+running 3 tests
+test delay_is_fixed_target_and_one_shot ... ok
+test histogram_strict_crossing_and_saturated_bin ... ok
+test overflow_plan_is_fixed_valid_read_only ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/uart_request.rs (/tmp/tmp.JzweEyjSC2/archive-target/debug/build/rust-tmc2209/e4b9c8f7d04cfe27/out/uart_request-e4b9c8f7d04cfe27)
+
+running 2 tests
+test malformed_request_cannot_select_write_window ... ok
+test request_kind_is_decided_by_valid_outbound_datagram ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/uart_rx.rs (/tmp/tmp.JzweEyjSC2/archive-target/debug/build/rust-tmc2209/40dd65626fe281a4/out/uart_rx-40dd65626fe281a4)
+
+running 12 tests
+test actual_reset_final_status_must_be_empty_and_clean ... ok
+test actual_reset_stuck_at_either_ack_or_foreign_update_never_rewrites ... ok
+test all_fatal_flags_reject_even_empty_observation ... ok
+test actual_reset_rejects_unrecorded_fault_and_no_overflow ... ok
+test actual_reset_sequence_requires_two_acks_and_fresh_window ... ok
+test overflow_at_each_snapshot_boundary_is_not_publishable ... ok
+test drain_records_faults_and_clears_only_on_empty ... ok
+test drain_boundary_overflow_fails_closed ... ok
+test diagnostic_probe_retains_only_the_four_historical_frames ... ok
+test bounded_snapshot_counts_and_order ... ok
+test bus_recovery_boundary_requires_delivery_once_and_gpio_guard ... ok
+test new_fault_or_stuck_flag_does_not_close ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/uart_rx_reset.rs (/tmp/tmp.JzweEyjSC2/archive-target/debug/build/rust-tmc2209/dfa5a68599e6aece/out/uart_rx_reset-dfa5a68599e6aece)
+
+running 4 tests
+test invalid_gate_or_regressing_clock_fails_closed ... ok
+test preexisting_update_or_deadline_never_causes_reset_write ... ok
+test reset_requires_each_update_and_new_idle_proof_after_release ... ok
+test stuck_update_at_either_edge_exhausts_budget_without_more_writes ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/uart_tx.rs (/tmp/tmp.JzweEyjSC2/archive-target/debug/build/rust-tmc2209/671a20a4cb23412e/out/uart_tx-671a20a4cb23412e)
+
+running 8 tests
+test cancel_pending_or_no_submission_uses_fresh_anchor ... ok
+test cancellation_rejects_nonempty_or_busy_after_bound ... ok
+test nominal_baud_binding ... ok
+test event_before_first_poll_and_lost_event ... ok
+test clock_and_arithmetic_fail_closed ... ok
+test nominal_requires_event_idle_and_guard ... ok
+test slow_or_unknown_submission_recovers_without_done ... ok
+test strict_submission_bound_and_no_second_submission ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+   Doc-tests rust_tmc2209
+
+running 1 test
+test src/helpers/velocity.rs - helpers::velocity::VelocitySetting (line 13) - compile fail ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+   Compiling rust-tmc2209 v0.1.0 (/tmp/tmp.JzweEyjSC2/extracted/rust-tmc2209-0.1.0)
+    Finished `release` profile [optimized] target(s) in 4.36s
+     Running unittests src/lib.rs (/tmp/tmp.JzweEyjSC2/archive-target/release/build/rust-tmc2209/b168654a3b38edf7/out/rust_tmc2209-b168654a3b38edf7)
+
+running 37 tests
+test bus::stored_shadow_tests::tmc24_storage_preserves_all_validity_combinations_and_full_sequences ... ok
+test bus::tests::cumulative_budget ... ok
+test bus::tests::duplicate_topology_rejected ... ok
+test bus::tests::probes_are_guarded ... ok
+test bus::tests::recovery_and_fault_latch ... ok
+test bus::tests::topology_and_bootstrap ... ok
+test bus::verified_tests::config_preflight_and_partial_failure ... ok
+test bus::verified_tests::config_order_and_other_node ... ok
+test bus::verified_tests::config_sequence_exhaustion_invalidates_partial_application ... ok
+test bus::verified_tests::config_shared_budget ... ok
+test bus::verified_tests::counter_wrap_and_all_deltas ... ok
+test bus::verified_tests::initialize_all_then_typed_transactions ... ok
+test bus::verified_tests::diagnostic_acquisition_order_and_evidence ... ok
+test bus::verified_tests::diagnostics_abort_without_publishing ... ok
+test bus::verified_tests::ordinary_write_mismatch_and_w1c_policy ... ok
+test bus::verified_tests::regression_ifcnt_reserved ... ok
+test bus::verified_tests::diagnostics_cumulative_budget ... ok
+test bus::verified_tests::lost_write_blocks_ready_and_invalidates ... ok
+test bus::verified_tests::regression_pin_dependent_readback ... ok
+test bus::verified_tests::regression_senddelay_and_empty_w1c ... ok
+test bus::verified_tests::regression_target_tx_uncertainty ... ok
+test bus::verified_tests::reset_after_write_is_uncertain ... ok
+test bus::verified_tests::tmc21_cancel_pending_and_recovery_budget ... ok
+test bus::verified_tests::regression_final_reset_sweep ... ok
+test bus::verified_tests::tmc21_truncated_reply ... ok
+test bus::verified_tests::tmc23_accepted_w1c_can_leave_live_fault ... ok
+test bus::verified_tests::tmc23_config_rejects_mode_mismatch_with_spread_low ... ok
+test bus::verified_tests::tmc21_late_cancel ... ok
+test bus::verified_tests::tmc21_nominal_and_corrupt_reply ... ok
+test bus::verified_tests::tmc21_surplus_absent ... ok
+test bus::verified_tests::tmc23_identity_rejects_bad_version_address_and_absence ... ok
+test bus::verified_tests::tmc21_surplus_present ... ok
+test bus::verified_tests::tmc21_surplus_write_uncertain ... ok
+test bus::verified_tests::transcript_rejects_malformed_reads_and_requires_recovery ... ok
+test bus::verified_tests::tmc23_transcript_missing_node_blocks_initialization ... ok
+test bus::verified_tests::transcript_initializes_and_verifies_typed_write ... ok
+test bus::verified_tests::transcript_write_failure_is_uncertain_and_never_replayed ... ok
+
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/config.rs (/tmp/tmp.JzweEyjSC2/archive-target/release/build/rust-tmc2209/bcdd6e1c589be621/out/config-bcdd6e1c589be621)
+
+running 7 tests
+test prepare_physical_words ... ok
+test reject_inconsistent_configuration ... ok
+test automatic_offset_tuning_requires_powerdown ... ok
+test stall_window_and_coolstep_current ... ok
+test prepare_motion_modes ... ok
+test zero_hold_code_freewheel_is_excluded_in_stealthchop ... ok
+test tmc23_double_edge_keeps_event_units_for_both_thresholds ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/diagnostics.rs (/tmp/tmp.JzweEyjSC2/archive-target/release/build/rust-tmc2209/ae11a1a9bd51ef3a/out/diagnostics-ae11a1a9bd51ef3a)
+
+running 5 tests
+test driver_flags_and_current_scale ... ok
+test pin_flags ... ok
+test global_status_flags ... ok
+test sequencer_and_pwm_codes ... ok
+test stall_encoding_and_step_saturation ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/esp_echo.rs (/tmp/tmp.JzweEyjSC2/archive-target/release/build/rust-tmc2209/b38ac23099146c2b/out/esp_echo-b38ac23099146c2b)
+
+running 3 tests
+test rejects_overrun_regression_and_arithmetic_overflow ... ok
+test collects_during_transmission_and_waits_for_delivery ... ok
+test refuses_a_missed_window_even_after_prior_capture ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/helpers.rs (/tmp/tmp.JzweEyjSC2/archive-target/release/build/rust-tmc2209/e57ce4f14bc763ce/out/helpers-e57ce4f14bc763ce)
+
+running 10 tests
+test all_mres_codes ... ok
+test current_nominal_and_limits ... ok
+test current_analog_scaling ... ok
+test tmc23_maximum_threshold_and_saturated_step_time ... ok
+test full_scale_fractional_limits ... ok
+test vsense_bit_mapping ... ok
+test tmc23_reference_vectors ... ok
+test velocity_setting_invariants ... ok
+test velocity_direction_and_units ... ok
+test delay_and_threshold ... ok
+
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/independent_tmc24.rs (/tmp/tmp.JzweEyjSC2/archive-target/release/build/rust-tmc2209/1b9c96f6822c0b25/out/independent_tmc24-1b9c96f6822c0b25)
+
+running 1 test
+test independent_four_node_epoch_isolation ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/integration.rs (/tmp/tmp.JzweEyjSC2/archive-target/release/build/rust-tmc2209/c5f2f1e4302c9fb7/out/integration-c5f2f1e4302c9fb7)
+
+running 6 tests
+test tmc24_public_mirror_provenance_across_epochs ... ok
+test tmc24_budget_boundaries_and_actual_calls ... ok
+test fixed_adapter_profile_is_checked_before_bus_io ... ok
+test tmc24_uncertain_write_and_recovery_budget ... ok
+test public_api_lifecycle ... ok
+test tmc24_echo_modes_and_stage_caps ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/protocol.rs (/tmp/tmp.JzweEyjSC2/archive-target/release/build/rust-tmc2209/20915a5777a351da/out/protocol-20915a5777a351da)
+
+running 7 tests
+test every_fragmentation_partition ... ok
+test address_and_register_domains ... ok
+test malformed_frames_and_recovery ... ok
+test overlapping_sync_and_noise ... ok
+test exact_requests_and_otp_exclusion ... ok
+test truncated_reset_and_consecutive_frames ... ok
+test crc_exhaustive_single_and_double_bytes ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/registers.rs (/tmp/tmp.JzweEyjSC2/archive-target/release/build/rust-tmc2209/4d18b1bf80364756/out/registers-4d18b1bf80364756)
+
+running 8 tests
+test chopconf_combinations ... ok
+test complete_addresses ... ok
+test otp_and_reset_evidence ... ok
+test observation_preserves_bits_and_write_revalidates ... ok
+test permission_and_reserved_bits ... ok
+test signed_fields ... ok
+test stallguard_observation_domain ... ok
+test tmc23_factory_trim_expert_encoded_fields ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/tmc24_datasheet.rs (/tmp/tmp.JzweEyjSC2/archive-target/release/build/rust-tmc2209/6858ed9b6a283989/out/tmc24_datasheet-6858ed9b6a283989)
+
+running 3 tests
+test tmc24_literal_uart_vectors ... ok
+test tmc24_physical_vectors_and_rounding_boundaries ... ok
+test tmc24_write_masks_from_register_tables ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/transport.rs (/tmp/tmp.JzweEyjSC2/archive-target/release/build/rust-tmc2209/e16acab80256c10f/out/transport-e16acab80256c10f)
+
+running 16 tests
+test adapter_errors_and_counts ... ok
+test deadline_after_operation ... ok
+test echo_requires_proven_end ... ok
+test bounded_zero_progress ... ok
+test physical_completion_and_drain ... ok
+test echo_mismatch ... ok
+test timing_checked ... ok
+test short_io_and_echo ... ok
+test tmc21_clock_between_primitives ... ok
+test tmc21_delayed_tail_at_delivery_boundary ... ok
+test tmc21_clock_equal_max_and_wrap ... ok
+test transcript_never_accepts_early_unsupported_or_unbounded_completion ... ok
+test tmc21_clock_within_primitive_and_latched ... ok
+test tmc21_nominal_boundary_oracles ... ok
+test transcript_exact_length_prefix_and_completion_boundary ... ok
+test truncated_echo_cannot_consume_reply ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/uart_qualification.rs (/tmp/tmp.JzweEyjSC2/archive-target/release/build/rust-tmc2209/4414636478e39fc6/out/uart_qualification-4414636478e39fc6)
+
+running 3 tests
+test delay_is_fixed_target_and_one_shot ... ok
+test histogram_strict_crossing_and_saturated_bin ... ok
+test overflow_plan_is_fixed_valid_read_only ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/uart_request.rs (/tmp/tmp.JzweEyjSC2/archive-target/release/build/rust-tmc2209/84146d5e12c1f05a/out/uart_request-84146d5e12c1f05a)
+
+running 2 tests
+test malformed_request_cannot_select_write_window ... ok
+test request_kind_is_decided_by_valid_outbound_datagram ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/uart_rx.rs (/tmp/tmp.JzweEyjSC2/archive-target/release/build/rust-tmc2209/fbe736dfed4bfeb7/out/uart_rx-fbe736dfed4bfeb7)
+
+running 12 tests
+test actual_reset_final_status_must_be_empty_and_clean ... ok
+test actual_reset_rejects_unrecorded_fault_and_no_overflow ... ok
+test actual_reset_sequence_requires_two_acks_and_fresh_window ... ok
+test actual_reset_stuck_at_either_ack_or_foreign_update_never_rewrites ... ok
+test bounded_snapshot_counts_and_order ... ok
+test bus_recovery_boundary_requires_delivery_once_and_gpio_guard ... ok
+test diagnostic_probe_retains_only_the_four_historical_frames ... ok
+test drain_boundary_overflow_fails_closed ... ok
+test drain_records_faults_and_clears_only_on_empty ... ok
+test new_fault_or_stuck_flag_does_not_close ... ok
+test all_fatal_flags_reject_even_empty_observation ... ok
+test overflow_at_each_snapshot_boundary_is_not_publishable ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/uart_rx_reset.rs (/tmp/tmp.JzweEyjSC2/archive-target/release/build/rust-tmc2209/60961cbd4646c49f/out/uart_rx_reset-60961cbd4646c49f)
+
+running 4 tests
+test invalid_gate_or_regressing_clock_fails_closed ... ok
+test reset_requires_each_update_and_new_idle_proof_after_release ... ok
+test preexisting_update_or_deadline_never_causes_reset_write ... ok
+test stuck_update_at_either_edge_exhausts_budget_without_more_writes ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/uart_tx.rs (/tmp/tmp.JzweEyjSC2/archive-target/release/build/rust-tmc2209/17c38eea0faf1e63/out/uart_tx-17c38eea0faf1e63)
+
+running 8 tests
+test cancel_pending_or_no_submission_uses_fresh_anchor ... ok
+test event_before_first_poll_and_lost_event ... ok
+test clock_and_arithmetic_fail_closed ... ok
+test cancellation_rejects_nonempty_or_busy_after_bound ... ok
+test nominal_baud_binding ... ok
+test nominal_requires_event_idle_and_guard ... ok
+test slow_or_unknown_submission_recovers_without_done ... ok
+test strict_submission_bound_and_no_second_submission ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests rust_tmc2209
+
+running 1 test
+test src/helpers/velocity.rs - helpers::velocity::VelocitySetting (line 13) - compile fail ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+    Checking rust-tmc2209 v0.1.0 (/tmp/tmp.JzweEyjSC2/extracted/rust-tmc2209-0.1.0)
+    Finished `release` profile [optimized] target(s) in 0.66s
+   Compiling rust-tmc2209 v0.1.0 (/tmp/tmp.JzweEyjSC2/extracted/rust-tmc2209-0.1.0)
+    Finished `release` profile [optimized] target(s) in 1.43s
+ Documenting rust-tmc2209 v0.1.0 (/tmp/tmp.JzweEyjSC2/extracted/rust-tmc2209-0.1.0)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.40s
+   Generated /tmp/tmp.JzweEyjSC2/archive-target/doc/rust_tmc2209/index.html
+    Checking rust-tmc2209 v0.1.0 (/tmp/tmp.JzweEyjSC2/extracted/rust-tmc2209-0.1.0)
+    Checking tmc25-consumer v0.1.0 (/tmp/tmp.JzweEyjSC2/consumer)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.79s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.00s
+    Checking rust-tmc2209 v0.1.0 (/tmp/tmp.JzweEyjSC2/extracted/rust-tmc2209-0.1.0)
+    Checking tmc25-consumer v0.1.0 (/tmp/tmp.JzweEyjSC2/consumer)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.00s

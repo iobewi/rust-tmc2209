@@ -4,6 +4,16 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 description = "Hardware-agnostic no_std driver for the TMC2209"
+# Cargo excludes nested packages automatically. Keep repository-only example
+# tests in the Git checkout, but never distribute tests requiring those files.
+include = [
+    "/Cargo.toml", "/Cargo.lock", "/README.md", "/docs/**", "/rust-toolchain.toml",
+    "/src/**", "/tests/**",
+    "!/tests/basic_session.rs", "!/tests/bench_profiles.rs",
+    "!/tests/console_order.rs", "!/tests/motion_plan.rs",
+    "!/tests/uart_profile.rs", "!/tests/uart_request_profiles.rs",
+    "!/tests/vibration_plan.rs",
+]
 
 [features]
 default = []

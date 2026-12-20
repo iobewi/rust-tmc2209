@@ -1,0 +1,8 @@
+warning: manifest has no license, license-file, documentation, homepage or repository
+  |
+  = note: see https://doc.rust-lang.org/cargo/reference/manifest.html#package-metadata for more info
+   Packaging rust-tmc2209 v0.1.0 (/workspace/scratch/ede5f4b5ef9c/repo)
+    Packaged 111 files, 1.1MiB (274.0KiB compressed)
+   Verifying rust-tmc2209 v0.1.0 (/workspace/scratch/ede5f4b5ef9c/repo)
+   Compiling rust-tmc2209 v0.1.0 (/workspace/scratch/ede5f4b5ef9c/repo/target/package/rust-tmc2209-0.1.0)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.02s
