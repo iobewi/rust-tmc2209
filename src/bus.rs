@@ -15,8 +15,10 @@ use crate::{
 pub enum State {
     Uninitialized,
     Initializing,
+    /// UART bootstrap and logical identity checks succeeded; not motion readiness.
     Ready,
     Recovering,
+    /// Recovery failed; no further transactions on this bus instance.
     Faulted,
 }
 
@@ -47,6 +49,11 @@ pub enum BusError<E> {
     EmptyClear,
     UnsafeSenddelay,
     InvalidCounterWord(u32),
+    /// IOIN.VERSION or address straps do not match the requested node.
+    IdentityMismatch {
+        address: Address,
+        observed: u32,
+    },
 }
 
 /// Cause of an error after a write may have reached a slave.
@@ -110,6 +117,7 @@ impl Session {
 /// The application must keep ENN high and independently establish a stable
 /// topology, initial electrical quiescence and the adapter timing contract.
 /// Faulted has no reset API: explicit external reinitialization is required.
+/// Logical identity does not prove that exactly one physical IC responded.
 pub struct Bus<U> {
     transport: Transport<U>,
     timing: Timing,
@@ -163,6 +171,15 @@ impl<U: Uart> Bus<U> {
 
     pub const fn state(&self) -> State {
         self.state
+    }
+
+    /// Consume the bus and return its transport, including after Faulted.
+    /// No cancellation, idle proof, reset, replay or hardware inhibition is
+    /// performed. The caller must independently inhibit motion and normalize
+    /// the transport before creating and initializing a new bus. Evidence
+    /// and epoch identifiers from this instance are not transferable.
+    pub fn into_transport(self) -> Transport<U> {
+        self.transport
     }
 
     /// Bootstrap all enumerated nodes in ascending address order. Success
@@ -364,6 +381,19 @@ impl<U: Uart> Bus<U> {
 
     fn initialize_inner(&mut self, session: &mut Session) -> Result<(), BusError<U::Error>> {
         self.bootstrap_inner(session)?;
+        // SENDDELAY bootstrap is necessarily unverified. Identify every
+        // responding node before clearing reset flags or configuring nodes.
+        for raw in 0..4 {
+            let address = Address::new(raw).map_err(|_| BusError::Topology)?;
+            if self.configured(address) {
+                let observed = self.raw_read(address, 6, session)?;
+                let pins = registers::Ioin::from_observed(observed);
+                if pins.version() != 0x21 || (pins.ms1() | (pins.ms2() << 1)) != u32::from(raw) {
+                    return Err(BusError::IdentityMismatch { address, observed });
+                }
+                self.record_observed(address, 6, observed);
+            }
+        }
         for raw in 0..4 {
             let address = Address::new(raw).map_err(|_| BusError::Topology)?;
             if !self.configured(address) {
@@ -521,7 +551,9 @@ impl<U: Uart> Bus<U> {
     }
 
     /// Exactly one write, confirmed by IFCNT and reset checks. Readable
-    /// configuration is additionally compared using its ordinary write mask.
+    /// configuration is additionally compared using its ordinary write mask,
+    /// except pin-dependent GCONF.en_spreadCycle and pin-selected MRES.
+    /// IFCNT confirms the UART write, not mechanical effects.
     pub fn write<W: Writable>(
         &mut self,
         address: Address,
@@ -641,12 +673,34 @@ impl<U: Uart> Bus<U> {
         self.begin(address)?;
         self.record_requested(address, W::ADDRESS, raw);
         let result = self.verified_write(address, W::ADDRESS, raw, W::READBACK_MASK, session);
+        // Unlike an ordinary write, apply_config requires stable SPREAD low.
+        // Its GCONF readback must therefore agree with the requested mode.
+        let result = result.and_then(|()| {
+            if W::ADDRESS == 0 {
+                let observed = self
+                    .shadow(address, 0)
+                    .and_then(|shadow| shadow.observed)
+                    .ok_or(BusError::UnexpectedReply)?
+                    .value;
+                if (observed ^ raw) & 4 != 0 {
+                    return Err(Self::uncertain(BusError::ReadbackMismatch {
+                        expected: raw,
+                        observed,
+                        mask: 4,
+                    }));
+                }
+            }
+            Ok(())
+        });
         self.finish(result)
     }
 
     /// Acknowledge driver error explicitly. Reset acknowledgement is
     /// restricted to initialization: clearing it here could hide a reset.
     /// W1C commands are never cached as persistent configuration.
+    /// Success confirms acceptance, not clearing a persistent fault: GSTAT
+    /// drv_err can remain set while its cause persists. Inspect observed GSTAT
+    /// (or acquire fresh diagnostics) to determine the reported flag state.
     pub fn clear_status(
         &mut self,
         address: Address,
@@ -682,6 +736,8 @@ impl<U: Uart> Bus<U> {
                 mask
             }
         } else if register == 0 {
+            // SPREAD can invert the configured mode (datasheet p. 23);
+            // do not infer the programmed bit from a pin-dependent readback.
             mask & !4
         } else {
             mask
@@ -1124,6 +1180,8 @@ mod tests {
         assert_eq!(bus.state(), State::Faulted);
         assert_eq!(bus.bootstrap(budget()), Err(BusError::State));
         assert_eq!(bus.recover(budget()), Err(BusError::State));
+        let fake = bus.into_transport().into_inner();
+        assert!(fake.bad_idle);
     }
 
     #[test]
@@ -1194,6 +1252,9 @@ mod verified_tests {
         recovery_idle: usize,
         recovery_drain: usize,
         strict_idle: bool,
+        absent_node: Option<usize>,
+        sticky_driver_error: bool,
+        inject_fault: bool,
     }
 
     impl Default for Model {
@@ -1203,7 +1264,13 @@ mod verified_tests {
                 end: 0,
                 counter: [0; 4],
                 status: [1; 4],
-                words: [[0; 128]; 4],
+                words: {
+                    let mut words = [[0; 128]; 4];
+                    for (node, regs) in words.iter_mut().enumerate() {
+                        regs[6] = 0x21000000 | ((node as u32) << 2);
+                    }
+                    words
+                },
                 rx: [0; 8],
                 offset: 8,
                 frames: Vec::new(),
@@ -1232,6 +1299,9 @@ mod verified_tests {
                 recovery_idle: 0,
                 recovery_drain: 0,
                 strict_idle: false,
+                absent_node: None,
+                sticky_driver_error: false,
+                inject_fault: true,
             }
         }
     }
@@ -1259,9 +1329,16 @@ mod verified_tests {
             }
             self.last_request = bytes.to_vec();
             self.echo_pos = 0;
+            // Existing fault scenarios target ordinary transactions, not
+            // the new first identity read of each node.
+            self.inject_fault = bytes[2] != 6
+                || self
+                    .frames
+                    .iter()
+                    .any(|frame| frame.0 == bytes[1] && frame.1 == 6);
             self.extra_left = self
                 .extra
-                .filter(|(reg, _)| *reg == bytes[2])
+                .filter(|(reg, _)| *reg == bytes[2] && self.inject_fault)
                 .map_or(0, |(_, n)| n);
             let node = usize::from(bytes[1]);
             let register = bytes[2] & 0x7f;
@@ -1275,6 +1352,9 @@ mod verified_tests {
                     self.counter[node] = self.counter[node].wrapping_add(1);
                     if register == 1 {
                         self.status[node] &= !value;
+                        if self.sticky_driver_error {
+                            self.status[node] |= 2;
+                        }
                     } else if !self.mismatch {
                         self.words[node][index] = value;
                     }
@@ -1313,8 +1393,11 @@ mod verified_tests {
                 self.rx = [5, 255, register, a, b, c, d, 0];
                 self.rx[7] = crc8(&self.rx[..7]);
                 self.offset = 0;
+                if self.absent_node == Some(node) {
+                    self.offset = 8;
+                }
                 if let Some((target, reset)) = self.diagnostic_fault {
-                    if register == target {
+                    if register == target && self.inject_fault {
                         if reset {
                             self.status[node] |= 1;
                         } else {
@@ -1327,7 +1410,11 @@ mod verified_tests {
         }
 
         fn try_read(&mut self, bytes: &mut [u8]) -> Result<usize, Self::Error> {
-            if self.offset == 8 || (self.truncate && self.last_request[2] == 6 && self.offset == 7)
+            if self.offset == 8
+                || (self.truncate
+                    && self.inject_fault
+                    && self.last_request[2] == 6
+                    && self.offset == 7)
             {
                 if self.extra_left != 0 {
                     self.extra_left -= 1;
@@ -1365,13 +1452,15 @@ mod verified_tests {
             self.time = delivery_through;
             let mut raw = self.last_request.clone();
             if raw.len() == 4 {
-                raw.extend_from_slice(&self.rx);
+                // A missing slave leaves offset at the end of RX: capture
+                // the request echo alone instead of inventing a reply.
+                raw.extend_from_slice(&self.rx[self.offset..]);
             }
-            if self.truncate && self.last_request[2] == 6 {
+            if self.truncate && self.inject_fault && self.last_request[2] == 6 {
                 raw.pop();
             }
             if let Some((register, fault)) = self.transcript_fault {
-                if self.last_request[2] == register {
+                if self.last_request[2] == register && self.inject_fault {
                     match fault {
                         0 => {
                             raw.remove(0);
@@ -1713,10 +1802,107 @@ mod verified_tests {
         assert_eq!(shadow.observed.unwrap().value, 0x101);
         assert_eq!(bus.read::<Gconf>(address, budget()).unwrap().raw(), 0x101);
         let model = bus.transport.into_inner();
-        assert_eq!(&model.frames[..2], &[(0, 0x83, 0x200), (1, 0x83, 0x200)]);
+        assert_eq!(
+            &model.frames[..4],
+            &[(0, 0x83, 0x200), (1, 0x83, 0x200), (0, 6, 0), (1, 6, 0)]
+        );
         assert_eq!(
             model.frames.iter().filter(|frame| frame.1 == 0x81).count(),
             2
+        );
+    }
+
+    #[test]
+    fn tmc23_identity_rejects_bad_version_address_and_absence() {
+        let address = Address::new(1).unwrap();
+        for word in [0x20000004, 0x21000008] {
+            let mut model = Model::default();
+            model.words[1][6] = word;
+            let mut bus = make(model);
+            assert_eq!(
+                bus.initialize(budget()),
+                Err(BusError::IdentityMismatch {
+                    address,
+                    observed: word,
+                })
+            );
+            assert_eq!(bus.state(), State::Recovering);
+            assert_eq!(bus.shadow(address, 6).unwrap().observed, None);
+            let model = bus.into_transport().into_inner();
+            assert_eq!(
+                model.frames,
+                [(0, 0x83, 0x200), (1, 0x83, 0x200), (0, 6, 0), (1, 6, 0)]
+            );
+        }
+        let mut bus = make(Model {
+            absent_node: Some(1),
+            ..Model::default()
+        });
+        assert!(bus.initialize(budget()).is_err());
+        assert_eq!(bus.state(), State::Recovering);
+        let model = bus.into_transport().into_inner();
+        assert_eq!(model.frames.len(), 4);
+    }
+
+    #[test]
+    fn tmc23_transcript_missing_node_blocks_initialization() {
+        for missing in [0, 1] {
+            let mut bus = make(Model {
+                absent_node: Some(missing),
+                ..Model::default()
+            });
+            bus.echo = Echo::Transcript;
+            assert_eq!(
+                bus.initialize(budget()),
+                Err(BusError::Transport(Error::TranscriptLength {
+                    expected: 12,
+                    received: 4,
+                }))
+            );
+            assert_eq!(bus.state(), State::Recovering);
+            for raw in [0, 1] {
+                let address = Address::new(raw).unwrap();
+                for register in [3, 6] {
+                    let shadow = bus.shadow(address, register).unwrap();
+                    assert_eq!(shadow.accepted, None);
+                    assert_eq!(shadow.observed, None);
+                }
+                assert_eq!(bus.read::<Ioin>(address, budget()), Err(BusError::State));
+                assert_eq!(
+                    bus.write(address, Gconf::from_write(0x101).unwrap(), budget()),
+                    Err(BusError::State)
+                );
+            }
+            assert_eq!(bus.initialize(budget()), Err(BusError::State));
+            bus.recover(budget()).unwrap();
+            assert_eq!(bus.state(), State::Uninitialized);
+            let model = bus.into_transport().into_inner();
+            let expected = [(0, 0x83, 0x200), (1, 0x83, 0x200), (0, 6, 0), (1, 6, 0)];
+            assert_eq!(model.frames, expected[..3 + missing]);
+        }
+    }
+
+    #[test]
+    fn tmc23_accepted_w1c_can_leave_live_fault() {
+        let address = Address::new(0).unwrap();
+        let mut bus = make(Model {
+            sticky_driver_error: true,
+            ..Model::default()
+        });
+        bus.initialize(budget()).unwrap();
+        bus.clear_status(address, GstatClear::new(false, true), budget())
+            .unwrap();
+        let shadow = bus.shadow(address, 1).unwrap();
+        assert_eq!(shadow.accepted, None);
+        assert_eq!(shadow.observed.unwrap().value & 2, 2);
+        let model = bus.into_transport().into_inner();
+        assert_eq!(
+            model
+                .frames
+                .iter()
+                .filter(|frame| **frame == (0, 0x81, 2))
+                .count(),
+            1
         );
     }
 
@@ -1977,10 +2163,36 @@ mod verified_tests {
     }
 
     #[test]
+    fn tmc23_config_rejects_mode_mismatch_with_spread_low() {
+        let address = Address::new(0).unwrap();
+        let mut model = Model {
+            spread: true,
+            ..Model::default()
+        };
+        model.words[0][6] = 0x21000001;
+        let mut bus = make(model);
+        bus.initialize(budget()).unwrap();
+        assert!(matches!(
+            bus.apply_config(address, &motor_config(), budget()),
+            Err(ApplyError {
+                stage: Stage::Global,
+                confirmed_writes: 4,
+                cause: ApplyCause::Bus(BusError::UncertainWrite(WriteFailure::ReadbackMismatch {
+                    mask: 4,
+                    ..
+                }))
+            })
+        ));
+        assert_eq!(bus.state(), State::Recovering);
+        let model = bus.into_transport().into_inner();
+        assert!(!model.frames.iter().any(|frame| frame.1 == 0x90));
+    }
+
+    #[test]
     fn config_order_and_other_node() {
         let address = Address::new(0).unwrap();
         let mut model = Model::default();
-        model.words[0][6] = 1;
+        model.words[0][6] = 0x21000001;
         let mut bus = make(model);
         bus.initialize(budget()).unwrap();
         let other = bus.shadow(Address::new(1).unwrap(), 3);
@@ -2044,7 +2256,7 @@ mod verified_tests {
             drop_write: Some(0x10),
             ..Model::default()
         };
-        model.words[0][6] = 1;
+        model.words[0][6] = 0x21000001;
         let mut bus = make(model);
         bus.initialize(budget()).unwrap();
         assert!(matches!(
@@ -2069,7 +2281,7 @@ mod verified_tests {
     fn config_shared_budget() {
         let address = Address::new(0).unwrap();
         let mut model = Model::default();
-        model.words[0][6] = 1;
+        model.words[0][6] = 0x21000001;
         let mut bus = make(model);
         bus.initialize(budget()).unwrap();
         let error = bus
@@ -2098,7 +2310,7 @@ mod verified_tests {
         let address = Address::new(0).unwrap();
         let other = Address::new(1).unwrap();
         let mut model = Model::default();
-        model.words[0][6] = 1;
+        model.words[0][6] = 0x21000001;
         let mut bus = make(model);
         bus.initialize(budget()).unwrap();
         bus.sequence = u64::MAX - 3;

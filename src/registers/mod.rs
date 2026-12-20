@@ -698,7 +698,11 @@ impl Ioin {
     }
 }
 
-/// Register 0x07.
+/// Register 0x07: expert-only volatile factory trim override (datasheet p. 25).
+/// FCLKTRIM changes the oscillator and invalidates clock-derived conversions
+/// until the actual frequency is established. OTTRIM changes thermal trip
+/// thresholds; preserve the factory value unless independently justified.
+/// A valid encoding is not authorization or proof of electrical safety.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FactoryConf(u32);
 

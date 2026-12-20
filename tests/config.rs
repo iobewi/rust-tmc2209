@@ -151,3 +151,24 @@ fn zero_hold_code_freewheel_is_excluded_in_stealthchop() {
         input.hold_rms_microamps = 60_000;
     }
 }
+
+#[test]
+fn tmc23_double_edge_keeps_event_units_for_both_thresholds() {
+    let mut input = config();
+    input.motion = MotionMode::StepDir {
+        double_edge: true,
+        filter: false,
+    };
+    input.stall = Some(StallConfig {
+        lower_step_millihz: 1_000_000,
+        sensitivity: 100,
+        coolconf: Coolconf::from_write(0).unwrap(),
+    });
+    let prepared = input.prepare().unwrap();
+    // 1 kHz cycle rate at the upper threshold gives 2 kHz events;
+    // 500 Hz cycles at the lower threshold gives 1 kHz events.
+    assert_eq!(prepared.chopconf().dedge(), 1);
+    assert_eq!(prepared.gconf().multistep_filt(), 0);
+    assert_eq!(prepared.tpwmthrs().value(), 375);
+    assert_eq!(prepared.tcoolthrs().value(), 750);
+}
