@@ -1,0 +1,383 @@
+
+$ rustc +esp -Vv
+rustc 1.97.0-nightly (8ea53bcd7 2026-07-08) (1.97.0.0)
+binary: rustc
+commit-hash: 8ea53bcd7257011cbf96f6398551bdc650b04334
+commit-date: 2026-07-08
+host: x86_64-unknown-linux-gnu
+release: 1.97.0-nightly
+LLVM version: 21.1.3
+EXIT=0
+
+$ cargo +esp -V
+cargo 1.97.0-nightly (c980f4866 2026-06-30) (1.97.0.0)
+EXIT=0
+
+$ cargo +esp clippy -V
+clippy 0.1.97 (8ea53bcd72 2026-07-08)
+EXIT=0
+
+$ xtensa-esp32s3-elf-gcc --version
+xtensa-esp-elf-gcc (crosstool-NG esp-15.2.0_20251204) 15.2.0
+Copyright (C) 2025 Free Software Foundation, Inc.
+This is free software; see the source for copying conditions.  There is NO
+warranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+EXIT=0
+
+$ cargo +esp clippy --release --locked --bins -- -D warnings
+    Blocking waiting for file lock on build directory
+    Finished `release` profile [optimized + debuginfo] target(s) in 3.60s
+EXIT=0
+
+$ cargo +esp build --release --locked --bins
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+   Compiling tmc2209-s3-probe v0.1.0 (/workspace/scratch/9211c246afc5/repo/examples/esp32-s3)
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/tmc2209_s3_probe-d5eb358c0004393b has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "tmc2209-s3-probe") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/configuration-e6114f4d88806cb3 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "configuration") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/basic-7f5ddb5e384ab79c has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "basic") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/integration-801a530dad2dfa6e has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "integration") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/motion-8b1b525ca6108746 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "motion") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/vibration-07ddbdfbb3854dd8 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "vibration") generated 1 warning
+    Finished `release` profile [optimized + debuginfo] target(s) in 5.25s
+EXIT=0
+
+$ cargo +esp clippy --release --locked --bins --features uart-57600 -- -D warnings
+    Blocking waiting for file lock on build directory
+    Finished `release` profile [optimized + debuginfo] target(s) in 3.98s
+EXIT=0
+
+$ cargo +esp build --release --locked --bins --features uart-57600
+   Compiling tmc2209-s3-probe v0.1.0 (/workspace/scratch/9211c246afc5/repo/examples/esp32-s3)
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/configuration-69f068601add0e0c has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "configuration") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/tmc2209_s3_probe-d6f71e0a7a98587a has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "tmc2209-s3-probe") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/basic-62ddfe3b831fea0e has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "basic") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/integration-c7d24e8e20b393c0 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "integration") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/motion-9412b735bda15166 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "motion") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/vibration-57972f9b0cf06461 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "vibration") generated 1 warning
+    Finished `release` profile [optimized + debuginfo] target(s) in 4.51s
+EXIT=0
+
+$ cargo +esp clippy --release --locked --bins --features uart-115200 -- -D warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.21s
+EXIT=0
+
+$ cargo +esp build --release --locked --bins --features uart-115200
+   Compiling tmc2209-s3-probe v0.1.0 (/workspace/scratch/9211c246afc5/repo/examples/esp32-s3)
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/tmc2209_s3_probe-4c83c29f93aa3090 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "tmc2209-s3-probe") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/basic-94072698be706e71 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "basic") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/motion-368cabc2e62b2c43 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "motion") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/configuration-2e3bd6773f118897 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "configuration") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/integration-1f718084ff233feb has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "integration") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/vibration-b371e13d88c89ffe has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "vibration") generated 1 warning
+    Finished `release` profile [optimized + debuginfo] target(s) in 4.37s
+EXIT=0
+
+$ cargo +esp clippy --release --locked --bins --features uart-230400 -- -D warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.27s
+EXIT=0
+
+$ cargo +esp build --release --locked --bins --features uart-230400
+   Compiling tmc2209-s3-probe v0.1.0 (/workspace/scratch/9211c246afc5/repo/examples/esp32-s3)
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/tmc2209_s3_probe-319f748b8e067836 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "tmc2209-s3-probe") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/basic-438f5aaab7238aae has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "basic") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/motion-1ba5cd0fb0b602ef has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "motion") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/configuration-1930c4a0a34e5737 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "configuration") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/integration-c091d342327e42b6 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "integration") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/vibration-f979a4e882fa7c7b has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "vibration") generated 1 warning
+    Finished `release` profile [optimized + debuginfo] target(s) in 4.63s
+EXIT=0
+
+$ cargo +esp clippy --release --locked --bins --features uart-460800 -- -D warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.20s
+EXIT=0
+
+$ cargo +esp build --release --locked --bins --features uart-460800
+   Compiling tmc2209-s3-probe v0.1.0 (/workspace/scratch/9211c246afc5/repo/examples/esp32-s3)
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/tmc2209_s3_probe-f056c074969834ee has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "tmc2209-s3-probe") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/configuration-4ff223a8acb5d3c5 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "configuration") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/basic-ada00e9512df0b72 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "basic") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/integration-83dfe83f4d782766 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "integration") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/motion-ac20c5becf55fc18 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "motion") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/vibration-2cc8b20d80aef3b6 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "vibration") generated 1 warning
+    Finished `release` profile [optimized + debuginfo] target(s) in 4.35s
+EXIT=0
+
+$ cargo +esp clippy --release --locked --bins --features uart-production -- -D warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.21s
+EXIT=0
+
+$ cargo +esp build --release --locked --bins --features uart-production
+   Compiling tmc2209-s3-probe v0.1.0 (/workspace/scratch/9211c246afc5/repo/examples/esp32-s3)
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/tmc2209_s3_probe-1a2dd5ead8266545 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "tmc2209-s3-probe") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/configuration-67eb0731b1951fe6 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "configuration") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/basic-a1c6bfa60b708746 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "basic") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/integration-29e2fb07cd3319df has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "integration") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/motion-01ffedcd8811228f has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "motion") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/vibration-54fa3502b4107600 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "vibration") generated 1 warning
+    Finished `release` profile [optimized + debuginfo] target(s) in 4.15s
+EXIT=0
+
+$ cargo +esp clippy --release --locked --bins --features uart-production-soak -- -D warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.24s
+EXIT=0
+
+$ cargo +esp build --release --locked --bins --features uart-production-soak
+   Compiling tmc2209-s3-probe v0.1.0 (/workspace/scratch/9211c246afc5/repo/examples/esp32-s3)
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/tmc2209_s3_probe-6b01f749611737d8 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "tmc2209-s3-probe") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/basic-50e0b7120932edd2 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "basic") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/configuration-f10b7c7eaf1ebc96 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "configuration") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/integration-6bf340396ccaa102 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "integration") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/motion-cbf71ea4aca038d1 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "motion") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/vibration-5fc3060a15d1af55 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "vibration") generated 1 warning
+    Finished `release` profile [optimized + debuginfo] target(s) in 4.73s
+EXIT=0
+
+$ cargo +esp clippy --release --locked --bins --features uart-production-recovery -- -D warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.20s
+EXIT=0
+
+$ cargo +esp build --release --locked --bins --features uart-production-recovery
+   Compiling tmc2209-s3-probe v0.1.0 (/workspace/scratch/9211c246afc5/repo/examples/esp32-s3)
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/tmc2209_s3_probe-e6cba05c7196a178 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "tmc2209-s3-probe") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/basic-6240694d923aa306 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "basic") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/configuration-c8b36bd36dd9cf21 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "configuration") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/integration-1eabb4151777cb76 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "integration") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/motion-ec4b7ba7f7e1a716 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "motion") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/vibration-732ff2d681b1dcd5 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "vibration") generated 1 warning
+    Finished `release` profile [optimized + debuginfo] target(s) in 4.83s
+EXIT=0
+
+$ cargo +esp clippy --release --locked --bins --features uart-production-motion -- -D warnings
+    Finished `release` profile [optimized + debuginfo] target(s) in 0.23s
+EXIT=0
+
+$ cargo +esp build --release --locked --bins --features uart-production-motion
+   Compiling tmc2209-s3-probe v0.1.0 (/workspace/scratch/9211c246afc5/repo/examples/esp32-s3)
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/tmc2209_s3_probe-61508f61f57e346e has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "tmc2209-s3-probe") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/basic-9b0d1575081ec322 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "basic") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/configuration-38f6cb8aaa02df8c has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "configuration") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/motion-e193df00f4dd720f has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "motion") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/integration-6dca3fb7beaac974 has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "integration") generated 1 warning
+warning: linker stderr: /home/agent/esp-tmc21-gcc/xtensa-esp-elf/bin/../lib/gcc/xtensa-esp-elf/15.2.0/../../../../xtensa-esp-elf/bin/ld: /workspace/scratch/9211c246afc5/repo/examples/esp32-s3/target/xtensa-esp32s3-none-elf/release/deps/vibration-7aec0de3278e2cff has a LOAD segment with RWX permissions
+  |
+  = note: `#[warn(linker_messages)]` on by default
+
+warning: `tmc2209-s3-probe` (bin "vibration") generated 1 warning
+    Finished `release` profile [optimized + debuginfo] target(s) in 4.90s
+EXIT=0

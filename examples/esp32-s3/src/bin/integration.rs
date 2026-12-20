@@ -10,12 +10,11 @@ use core::{
 use esp_hal::{
     gpio::{Input, InputConfig, Level, Output, OutputConfig, Pull},
     time::Instant,
-    uart::{Config, Uart},
 };
 use iobewi_console::{write_record, LineBuf};
 use log::{error, info};
 use rust_tmc2209::{
-    adapter::esp::{Bounds, EspUart},
+    adapter::esp::{Bounds, EspPort, EspUart},
     address::Address,
     bus::{Budget, Bus},
     registers::{Ifcnt, Ioin},
@@ -125,10 +124,8 @@ fn main() -> ! {
     // first UART initialization, so create the bus UART before logging.
     let uart = must(
         "uart",
-        Uart::new(p.UART1, Config::default().with_baudrate(PROFILE.baud)),
-    )
-    .with_tx(p.GPIO9)
-    .with_rx(p.GPIO8);
+        EspPort::new(p.UART1, PROFILE.baud, p.GPIO9, p.GPIO8),
+    );
     info!("TMC-12B EXPERIMENTAL: motors inhibited, timing bounds unqualified");
     #[cfg(feature = "uart-bench")]
     info!("RATE_PROFILE baud={} bit_max={} gaps={} margin={} delivery={} master_min={} slave_min={} tx_guard={} snapshot={} gpio_guard={}",
@@ -157,7 +154,7 @@ fn main() -> ! {
         );
     }
     let monitor = Input::new(p.GPIO17, InputConfig::default().with_pull(Pull::None));
-    let adapter = must(
+    let mut adapter = must(
         "adapter",
         if TRANSCRIPT {
             EspUart::new_with_transcript(uart, monitor, BOUNDS)
@@ -165,6 +162,8 @@ fn main() -> ! {
             EspUart::new(uart, monitor, BOUNDS)
         },
     );
+    let boot_faults = must("RX initialization", adapter.initialize_rx(budget()));
+    info!("BOOT_RX faults={:?}", boot_faults);
     let timing = adapter.timing();
     let addresses = [
         must("left", Address::new(0)),

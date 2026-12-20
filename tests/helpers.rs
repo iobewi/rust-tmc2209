@@ -170,3 +170,120 @@ fn vsense_bit_mapping() {
         }
     }
 }
+
+#[test]
+fn tmc23_reference_vectors() {
+    // Datasheet pp. 28, 33, 65: independently calculated event rates.
+    // 1 kHz full STEP cycles at 1/16, one or two active edges.
+    for (events_millihz, expected) in [(1_000_000, 750), (2_000_000, 375)] {
+        assert_eq!(
+            timing::step_time(events_millihz, 12_000_000, 16),
+            Ok(timing::StepTime::Count(expected))
+        );
+        assert_eq!(
+            timing::threshold(events_millihz, 12_000_000, 16),
+            Ok(expected)
+        );
+    }
+    // Same physical normalized rate for 1/8 at 500 events/s and 1/16 at 1000.
+    assert_eq!(
+        timing::step_time(500_000, 12_000_000, 8),
+        Ok(timing::StepTime::Count(750))
+    );
+    // Exact 16-event hysteresis grid: 800 -> 749 per datasheet.
+    assert_eq!(
+        timing::threshold_step_hz(800, 12_000_000, 16)
+            .unwrap()
+            .floor(),
+        937
+    );
+    assert_eq!(
+        timing::threshold_step_hz(749, 12_000_000, 16)
+            .unwrap()
+            .floor(),
+        1001
+    );
+    // Floor and saturation: near 750.0, count must drop on faster input.
+    assert_eq!(timing::threshold(1_000_001, 12_000_000, 16), Ok(749));
+    assert_eq!(
+        timing::threshold(1, 12_000_000, 256),
+        Err(ConversionError::AboveMaximum)
+    );
+    assert_eq!(
+        timing::threshold(u64::MAX, 12_000_000, 1),
+        Err(ConversionError::BelowMinimum)
+    );
+    assert_eq!(
+        timing::threshold(0, 12_000_000, 16),
+        Err(ConversionError::Disabled)
+    );
+    // fCLK=2^24 means exactly 1 microstep/s per code; half-code ties away from zero.
+    assert_eq!(
+        velocity::from_milli_microsteps_per_second(1500, 16_777_216)
+            .unwrap()
+            .code(),
+        2
+    );
+    assert_eq!(
+        velocity::from_milli_microsteps_per_second(-1500, 16_777_216)
+            .unwrap()
+            .code(),
+        -2
+    );
+    assert_eq!(
+        velocity::from_milli_microsteps_per_second(8_388_607_000, 16_777_216)
+            .unwrap()
+            .code(),
+        8_388_607
+    );
+    assert_eq!(
+        velocity::from_milli_microsteps_per_second(8_388_608_000, 16_777_216),
+        Err(ConversionError::AboveMaximum)
+    );
+}
+
+#[test]
+fn tmc23_maximum_threshold_and_saturated_step_time() {
+    use rust_tmc2209::{
+        diagnostics::StepSample,
+        registers::{Tcoolthrs, Tstep},
+    };
+
+    // Synthetic clock 1,048,575 Hz at 256 microsteps, not a hardware profile:
+    // 0.999, 1.000, 1.001 events/s give floor counts 1,049,624,
+    // 1,048,575, 1,047,527 respectively.
+    let clock = 1_048_575;
+    assert_eq!(
+        timing::threshold(999, clock, 256),
+        Err(ConversionError::AboveMaximum)
+    );
+    assert_eq!(timing::threshold(1000, clock, 256), Ok(0xfffff));
+    assert_eq!(timing::threshold(1001, clock, 256), Ok(1_047_527));
+    assert_eq!(
+        timing::threshold(0, clock, 256),
+        Err(ConversionError::Disabled)
+    );
+    for rate in [0, 999, 1000] {
+        assert_eq!(
+            timing::step_time(rate, clock, 256),
+            Ok(timing::StepTime::Saturated)
+        );
+    }
+    assert_eq!(
+        timing::step_time(1001, clock, 256),
+        Ok(timing::StepTime::Count(1_047_527))
+    );
+    let threshold = Tcoolthrs::from_write(0xfffff).unwrap();
+    assert_eq!(threshold.value(), 0xfffff);
+    assert!(Tcoolthrs::from_write(0x100000).is_err());
+    let step = Tstep::from_observed(0xfffff);
+    // Nominal raw inequality holds, but the diagnostic remains saturated.
+    assert!(threshold.value() >= step.value() && step.value() > 0);
+    assert_eq!(StepSample::from(step), StepSample::Saturated);
+    assert_eq!(
+        timing::threshold_step_hz(0xfffff, clock, 256)
+            .unwrap()
+            .floor(),
+        1
+    );
+}

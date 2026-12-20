@@ -4,7 +4,7 @@
 //! by this crate. Every adapter call must return within its independently
 //! established finite bound, including on faults. A blocked adapter cannot
 //! be preempted by this synchronous interface. Time is in monotonic ticks,
-//! with one common unit and epoch, no wrapping during an operation.
+//! with one common unit and epoch, no wrapping or reset for the lifetime of a Transport.
 
 /// Absolute monotonic tick.
 pub type Tick = u64;
@@ -69,6 +69,15 @@ pub enum TranscriptEvent {
     Unavailable,
 }
 
+/// Final observation of the non-echo RX stream in a nominal exchange.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TailEvent {
+    Pending,
+    Empty,
+    Byte(u8),
+    Unavailable,
+}
+
 /// Adapter contract.
 ///
 /// All methods, including now(), are bounded and nonblocking. Errors such
@@ -103,6 +112,13 @@ pub enum TranscriptEvent {
 pub trait Uart {
     type Error;
 
+    /// Fixed adapter timing and echo policy, when configured independently.
+    /// Adapters without a fixed profile may return None. This is a purely
+    /// logical query: no UART I/O, clock observation or hardware changes.
+    fn configuration(&self) -> Option<(Timing, Echo)> {
+        None
+    }
+
     fn now(&mut self) -> Tick;
     fn arm_rx(&mut self) -> Result<(), Self::Error>;
     fn try_write(&mut self, bytes: &[u8]) -> Result<usize, Self::Error>;
@@ -130,6 +146,15 @@ pub trait Uart {
     }
     fn try_tx_complete(&mut self) -> Result<Progress<Tick>, Self::Error>;
     fn try_cancel(&mut self) -> Result<Progress<Tick>, Self::Error>;
+    /// Nominal completion: retain or report every unexpected byte, never purge.
+    /// Empty proves that every upstream RX byte through the absolute delivery
+    /// boundary has been accounted for and the RX stream is empty at the final
+    /// observation. Byte may be reported before the boundary. This operation
+    /// may close the armed epoch only on Empty. Unsupported proof fails closed.
+    fn try_finish_rx(&mut self, _through: Tick) -> Result<TailEvent, Self::Error> {
+        Ok(TailEvent::Unavailable)
+    }
+    /// Recovery only, after cancellation: discard residual bytes.
     fn try_drain(&mut self, through: Tick) -> Result<Progress<()>, Self::Error>;
     fn try_idle(&mut self, from: Tick, through: Tick) -> Result<Progress<()>, Self::Error>;
 }
@@ -160,6 +185,8 @@ pub enum Error<E> {
     EchoTruncated,
     EchoExtra(u8),
     EchoBoundaryUnavailable,
+    UnexpectedRx(u8),
+    RxBoundaryUnavailable,
     TranscriptUnavailable,
     TranscriptLength { expected: usize, received: usize },
 }
@@ -172,27 +199,50 @@ pub struct Limit {
     pub polls: u32,
 }
 
-struct Guard {
+#[derive(Clone, Copy)]
+enum Clock {
+    Fresh,
+    Last(Tick),
+    Failed,
+}
+
+impl Clock {
+    fn observe<U: Uart>(&mut self, uart: &mut U) -> Result<Tick, Error<U::Error>> {
+        if matches!(self, Self::Failed) {
+            return Err(Error::ClockRegression);
+        }
+        let now = uart.now();
+        if matches!(*self, Self::Last(last) if now < last) {
+            *self = Self::Failed;
+            return Err(Error::ClockRegression);
+        }
+        *self = Self::Last(now);
+        Ok(now)
+    }
+}
+
+struct Guard<'a> {
     limit: Limit,
-    last: Tick,
+    clock: &'a mut Clock,
     remaining: u32,
 }
 
-impl Guard {
-    fn new<U: Uart>(uart: &mut U, limit: Limit) -> Self {
-        Self {
+impl<'a> Guard<'a> {
+    fn new<U: Uart>(
+        uart: &mut U,
+        clock: &'a mut Clock,
+        limit: Limit,
+    ) -> Result<Self, Error<U::Error>> {
+        clock.observe(uart)?;
+        Ok(Self {
             limit,
-            last: uart.now(),
+            clock,
             remaining: limit.polls,
-        }
+        })
     }
 
     fn observe<U: Uart>(&mut self, uart: &mut U) -> Result<Tick, Error<U::Error>> {
-        let now = uart.now();
-        if now < self.last {
-            return Err(Error::ClockRegression);
-        }
-        self.last = now;
+        let now = self.clock.observe(uart)?;
         if now >= self.limit.deadline {
             return Err(Error::Deadline);
         }
@@ -212,24 +262,34 @@ impl Guard {
 /// Exclusive owner of an adapter. No automatic bus recovery or retries.
 pub struct Transport<U> {
     uart: U,
+    clock: Clock,
 }
 
 impl<U: Uart> Transport<U> {
     pub const fn new(uart: U) -> Self {
-        Self { uart }
+        Self {
+            uart,
+            clock: Clock::Fresh,
+        }
+    }
+
+    pub(crate) fn configuration(&self) -> Option<(Timing, Echo)> {
+        self.uart.configuration()
     }
 
     pub fn into_inner(self) -> U {
         self.uart
     }
 
-    pub fn now(&mut self) -> Tick {
-        self.uart.now()
+    /// Checked clock observation. A regression latches failure until external
+    /// reinitialization with a new Transport; equal ticks are valid.
+    pub fn now(&mut self) -> Result<Tick, Error<U::Error>> {
+        self.clock.observe(&mut self.uart)
     }
 
     /// Arm receive before sending a request. Deadline is exclusive.
     pub fn arm_rx(&mut self, limit: Limit) -> Result<(), Error<U::Error>> {
-        let mut guard = Guard::new(&mut self.uart, limit);
+        let mut guard = Guard::new(&mut self.uart, &mut self.clock, limit)?;
         guard.before(&mut self.uart)?;
         let result = self.uart.arm_rx();
         guard.observe(&mut self.uart)?;
@@ -250,7 +310,7 @@ impl<U: Uart> Transport<U> {
         limit: Limit,
         attempted: &mut bool,
     ) -> Result<(), Error<U::Error>> {
-        let mut guard = Guard::new(&mut self.uart, limit);
+        let mut guard = Guard::new(&mut self.uart, &mut self.clock, limit)?;
         guard.observe(&mut self.uart)?;
         while !bytes.is_empty() {
             guard.before(&mut self.uart)?;
@@ -275,7 +335,7 @@ impl<U: Uart> Transport<U> {
         mut bytes: &mut [u8],
         limit: Limit,
     ) -> Result<(), Error<U::Error>> {
-        let mut guard = Guard::new(&mut self.uart, limit);
+        let mut guard = Guard::new(&mut self.uart, &mut self.clock, limit)?;
         guard.observe(&mut self.uart)?;
         while !bytes.is_empty() {
             guard.before(&mut self.uart)?;
@@ -300,12 +360,14 @@ impl<U: Uart> Transport<U> {
         limit: Limit,
     ) -> Result<(), Error<U::Error>> {
         if policy == Echo::Absent {
+            let mut guard = Guard::new(&mut self.uart, &mut self.clock, limit)?;
+            guard.observe(&mut self.uart)?;
             return Ok(());
         }
         if policy != Echo::Present {
             return Err(Error::TranscriptUnavailable);
         }
-        let mut guard = Guard::new(&mut self.uart, limit);
+        let mut guard = Guard::new(&mut self.uart, &mut self.clock, limit)?;
         let mut remaining = expected;
         loop {
             guard.before(&mut self.uart)?;
@@ -352,7 +414,7 @@ impl<U: Uart> Transport<U> {
             .filter(|&n| n <= 12)
             .ok_or(Error::InvalidCount)?;
         let mut bytes = [0; 13];
-        let mut guard = Guard::new(&mut self.uart, limit);
+        let mut guard = Guard::new(&mut self.uart, &mut self.clock, limit)?;
         loop {
             guard.before(&mut self.uart)?;
             let result = self
@@ -392,7 +454,7 @@ impl<U: Uart> Transport<U> {
         limit: Limit,
         mut operation: impl FnMut(&mut U) -> Result<Progress<T>, U::Error>,
     ) -> Result<(T, Tick), Error<U::Error>> {
-        let mut guard = Guard::new(&mut self.uart, limit);
+        let mut guard = Guard::new(&mut self.uart, &mut self.clock, limit)?;
         loop {
             guard.before(&mut self.uart)?;
             let result = operation(&mut self.uart);
@@ -421,7 +483,24 @@ impl<U: Uart> Transport<U> {
         Ok(end)
     }
 
-    /// Require full drainage through an absolute delivery boundary.
+    /// Prove the nominal RX boundary without discarding unexpected data.
+    pub fn finish_rx(&mut self, through: Tick, limit: Limit) -> Result<(), Error<U::Error>> {
+        let mut guard = Guard::new(&mut self.uart, &mut self.clock, limit)?;
+        loop {
+            guard.before(&mut self.uart)?;
+            let result = self.uart.try_finish_rx(through);
+            let now = guard.observe(&mut self.uart)?;
+            match result.map_err(Error::Adapter)? {
+                TailEvent::Pending => {}
+                TailEvent::Unavailable => return Err(Error::RxBoundaryUnavailable),
+                TailEvent::Byte(byte) => return Err(Error::UnexpectedRx(byte)),
+                TailEvent::Empty if now < through => return Err(Error::InvalidTimestamp),
+                TailEvent::Empty => return Ok(()),
+            }
+        }
+    }
+
+    /// Recovery only: require full drainage through an absolute delivery boundary.
     /// The caller adds L once to the wire boundary; the adapter does not.
     pub fn drain(&mut self, through: Tick, limit: Limit) -> Result<(), Error<U::Error>> {
         let ((), now) = self.poll(limit, |uart| uart.try_drain(through))?;

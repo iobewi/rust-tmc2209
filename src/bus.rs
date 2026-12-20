@@ -15,8 +15,10 @@ use crate::{
 pub enum State {
     Uninitialized,
     Initializing,
+    /// UART bootstrap and logical identity checks succeeded; not motion readiness.
     Ready,
     Recovering,
+    /// Recovery failed; no further transactions on this bus instance.
     Faulted,
 }
 
@@ -24,6 +26,7 @@ pub enum State {
 pub enum BusError<E> {
     Topology,
     Timing,
+    AdapterConfiguration,
     State,
     Transport(Error<E>),
     Decode(DecodeError),
@@ -46,6 +49,11 @@ pub enum BusError<E> {
     EmptyClear,
     UnsafeSenddelay,
     InvalidCounterWord(u32),
+    /// IOIN.VERSION or address straps do not match the requested node.
+    IdentityMismatch {
+        address: Address,
+        observed: u32,
+    },
 }
 
 /// Cause of an error after a write may have reached a slave.
@@ -109,6 +117,7 @@ impl Session {
 /// The application must keep ENN high and independently establish a stable
 /// topology, initial electrical quiescence and the adapter timing contract.
 /// Faulted has no reset API: explicit external reinitialization is required.
+/// Logical identity does not prove that exactly one physical IC responded.
 pub struct Bus<U> {
     transport: Transport<U>,
     timing: Timing,
@@ -142,6 +151,11 @@ impl<U: Uart> Bus<U> {
         if timing.recovery_window().is_none() {
             return Err(BusError::Timing);
         }
+        if let Some(configuration) = transport.configuration() {
+            if configuration != (timing, echo) {
+                return Err(BusError::AdapterConfiguration);
+            }
+        }
         Ok(Self {
             transport,
             timing,
@@ -157,6 +171,15 @@ impl<U: Uart> Bus<U> {
 
     pub const fn state(&self) -> State {
         self.state
+    }
+
+    /// Consume the bus and return its transport, including after Faulted.
+    /// No cancellation, idle proof, reset, replay or hardware inhibition is
+    /// performed. The caller must independently inhibit motion and normalize
+    /// the transport before creating and initializing a new bus. Evidence
+    /// and epoch identifiers from this instance are not transferable.
+    pub fn into_transport(self) -> Transport<U> {
+        self.transport
     }
 
     /// Bootstrap all enumerated nodes in ascending address order. Success
@@ -358,6 +381,19 @@ impl<U: Uart> Bus<U> {
 
     fn initialize_inner(&mut self, session: &mut Session) -> Result<(), BusError<U::Error>> {
         self.bootstrap_inner(session)?;
+        // SENDDELAY bootstrap is necessarily unverified. Identify every
+        // responding node before clearing reset flags or configuring nodes.
+        for raw in 0..4 {
+            let address = Address::new(raw).map_err(|_| BusError::Topology)?;
+            if self.configured(address) {
+                let observed = self.raw_read(address, 6, session)?;
+                let pins = registers::Ioin::from_observed(observed);
+                if pins.version() != 0x21 || (pins.ms1() | (pins.ms2() << 1)) != u32::from(raw) {
+                    return Err(BusError::IdentityMismatch { address, observed });
+                }
+                self.record_observed(address, 6, observed);
+            }
+        }
         for raw in 0..4 {
             let address = Address::new(raw).map_err(|_| BusError::Topology)?;
             if !self.configured(address) {
@@ -515,7 +551,9 @@ impl<U: Uart> Bus<U> {
     }
 
     /// Exactly one write, confirmed by IFCNT and reset checks. Readable
-    /// configuration is additionally compared using its ordinary write mask.
+    /// configuration is additionally compared using its ordinary write mask,
+    /// except pin-dependent GCONF.en_spreadCycle and pin-selected MRES.
+    /// IFCNT confirms the UART write, not mechanical effects.
     pub fn write<W: Writable>(
         &mut self,
         address: Address,
@@ -635,12 +673,34 @@ impl<U: Uart> Bus<U> {
         self.begin(address)?;
         self.record_requested(address, W::ADDRESS, raw);
         let result = self.verified_write(address, W::ADDRESS, raw, W::READBACK_MASK, session);
+        // Unlike an ordinary write, apply_config requires stable SPREAD low.
+        // Its GCONF readback must therefore agree with the requested mode.
+        let result = result.and_then(|()| {
+            if W::ADDRESS == 0 {
+                let observed = self
+                    .shadow(address, 0)
+                    .and_then(|shadow| shadow.observed)
+                    .ok_or(BusError::UnexpectedReply)?
+                    .value;
+                if (observed ^ raw) & 4 != 0 {
+                    return Err(Self::uncertain(BusError::ReadbackMismatch {
+                        expected: raw,
+                        observed,
+                        mask: 4,
+                    }));
+                }
+            }
+            Ok(())
+        });
         self.finish(result)
     }
 
     /// Acknowledge driver error explicitly. Reset acknowledgement is
     /// restricted to initialization: clearing it here could hide a reset.
     /// W1C commands are never cached as persistent configuration.
+    /// Success confirms acceptance, not clearing a persistent fault: GSTAT
+    /// drv_err can remain set while its cause persists. Inspect observed GSTAT
+    /// (or acquire fresh diagnostics) to determine the reported flag state.
     pub fn clear_status(
         &mut self,
         address: Address,
@@ -676,6 +736,8 @@ impl<U: Uart> Bus<U> {
                 mask
             }
         } else if register == 0 {
+            // SPREAD can invert the configured mode (datasheet p. 23);
+            // do not infer the programmed bit from a pin-dependent readback.
             mask & !4
         } else {
             mask
@@ -753,7 +815,12 @@ impl<U: Uart> Bus<U> {
         Ok((wire, delivery, recovery))
     }
 
-    fn guard(&mut self, end: Tick, session: &mut Session) -> Result<(), BusError<U::Error>> {
+    fn guard(
+        &mut self,
+        end: Tick,
+        session: &mut Session,
+        recovering: bool,
+    ) -> Result<(), BusError<U::Error>> {
         let (wire, _, recovery) = self.windows(end)?;
         let idle_end = recovery
             .checked_sub(self.timing.delivery)
@@ -763,9 +830,12 @@ impl<U: Uart> Bus<U> {
             .idle(wire, idle_end, limit)
             .map_err(Self::transport_error)?;
         let limit = session.limit(session.budget.deadline)?;
-        self.transport
-            .drain(recovery, limit)
-            .map_err(Self::transport_error)
+        if recovering {
+            self.transport.drain(recovery, limit)
+        } else {
+            self.transport.finish_rx(recovery, limit)
+        }
+        .map_err(Self::transport_error)
     }
 
     // Private raw exchange; no production caller can issue arbitrary traffic.
@@ -850,7 +920,7 @@ impl<U: Uart> Bus<U> {
         } else {
             None
         };
-        self.guard(end, session)?;
+        self.guard(end, session, false)?;
         Ok(value)
     }
 
@@ -876,7 +946,10 @@ impl<U: Uart> Bus<U> {
             .transport
             .cancel(limit)
             .map_err(Self::transport_error)?;
-        self.guard(end, session)
+        // Cancellation proves TX has stopped, not that an old idle interval
+        // was observed. Anchor a new guard at the checked current time.
+        let now = self.transport.now().map_err(Self::transport_error)?;
+        self.guard(end.max(now), session, true)
     }
 
     #[cfg(test)]
@@ -967,6 +1040,18 @@ mod tests {
         fn try_cancel(&mut self) -> Result<Progress<Tick>, Self::Error> {
             self.blocked = false;
             Ok(Progress::Complete(self.end))
+        }
+
+        fn try_finish_rx(
+            &mut self,
+            through: Tick,
+        ) -> Result<crate::transport::TailEvent, Self::Error> {
+            use crate::transport::TailEvent;
+            if let Some(&byte) = self.rx.get(self.offset) {
+                return Ok(TailEvent::Byte(byte));
+            }
+            self.try_drain(through)?;
+            Ok(TailEvent::Empty)
         }
 
         fn try_drain(&mut self, through: Tick) -> Result<Progress<()>, Self::Error> {
@@ -1095,6 +1180,8 @@ mod tests {
         assert_eq!(bus.state(), State::Faulted);
         assert_eq!(bus.bootstrap(budget()), Err(BusError::State));
         assert_eq!(bus.recover(budget()), Err(BusError::State));
+        let fake = bus.into_transport().into_inner();
+        assert!(fake.bad_idle);
     }
 
     #[test]
@@ -1151,8 +1238,23 @@ mod verified_tests {
         reset_earlier_on_node1: bool,
         tx_fault: Option<bool>,
         diagnostic_fault: Option<(u8, bool)>,
+        truncate: bool,
         last_request: Vec<u8>,
         transcript_fault: Option<(u8, u8)>,
+        extra: Option<(u8, usize)>,
+        extra_left: usize,
+        echo_pos: usize,
+        cancel_delay: Tick,
+        cancel_pending: u32,
+        cancel_never: bool,
+        cancellation_started: bool,
+        cancel_completed: bool,
+        recovery_idle: usize,
+        recovery_drain: usize,
+        strict_idle: bool,
+        absent_node: Option<usize>,
+        sticky_driver_error: bool,
+        inject_fault: bool,
     }
 
     impl Default for Model {
@@ -1162,7 +1264,13 @@ mod verified_tests {
                 end: 0,
                 counter: [0; 4],
                 status: [1; 4],
-                words: [[0; 128]; 4],
+                words: {
+                    let mut words = [[0; 128]; 4];
+                    for (node, regs) in words.iter_mut().enumerate() {
+                        regs[6] = 0x21000000 | ((node as u32) << 2);
+                    }
+                    words
+                },
                 rx: [0; 8],
                 offset: 8,
                 frames: Vec::new(),
@@ -1177,8 +1285,23 @@ mod verified_tests {
                 reset_earlier_on_node1: false,
                 tx_fault: None,
                 diagnostic_fault: None,
+                truncate: false,
                 last_request: Vec::new(),
                 transcript_fault: None,
+                extra: None,
+                extra_left: 0,
+                echo_pos: 0,
+                cancel_delay: 0,
+                cancel_pending: 0,
+                cancel_never: false,
+                cancellation_started: false,
+                cancel_completed: false,
+                recovery_idle: 0,
+                recovery_drain: 0,
+                strict_idle: false,
+                absent_node: None,
+                sticky_driver_error: false,
+                inject_fault: true,
             }
         }
     }
@@ -1192,6 +1315,8 @@ mod verified_tests {
 
         fn arm_rx(&mut self) -> Result<(), Self::Error> {
             self.offset = 8;
+            self.cancellation_started = false;
+            self.cancel_completed = false;
             Ok(())
         }
 
@@ -1203,6 +1328,18 @@ mod verified_tests {
                 self.target_seen = true;
             }
             self.last_request = bytes.to_vec();
+            self.echo_pos = 0;
+            // Existing fault scenarios target ordinary transactions, not
+            // the new first identity read of each node.
+            self.inject_fault = bytes[2] != 6
+                || self
+                    .frames
+                    .iter()
+                    .any(|frame| frame.0 == bytes[1] && frame.1 == 6);
+            self.extra_left = self
+                .extra
+                .filter(|(reg, _)| *reg == bytes[2] && self.inject_fault)
+                .map_or(0, |(_, n)| n);
             let node = usize::from(bytes[1]);
             let register = bytes[2] & 0x7f;
             let index = usize::from(register);
@@ -1215,6 +1352,9 @@ mod verified_tests {
                     self.counter[node] = self.counter[node].wrapping_add(1);
                     if register == 1 {
                         self.status[node] &= !value;
+                        if self.sticky_driver_error {
+                            self.status[node] |= 2;
+                        }
                     } else if !self.mismatch {
                         self.words[node][index] = value;
                     }
@@ -1253,8 +1393,11 @@ mod verified_tests {
                 self.rx = [5, 255, register, a, b, c, d, 0];
                 self.rx[7] = crc8(&self.rx[..7]);
                 self.offset = 0;
+                if self.absent_node == Some(node) {
+                    self.offset = 8;
+                }
                 if let Some((target, reset)) = self.diagnostic_fault {
-                    if register == target {
+                    if register == target && self.inject_fault {
                         if reset {
                             self.status[node] |= 1;
                         } else {
@@ -1267,13 +1410,33 @@ mod verified_tests {
         }
 
         fn try_read(&mut self, bytes: &mut [u8]) -> Result<usize, Self::Error> {
-            if self.offset == 8 {
+            if self.offset == 8
+                || (self.truncate
+                    && self.inject_fault
+                    && self.last_request[2] == 6
+                    && self.offset == 7)
+            {
+                if self.extra_left != 0 {
+                    self.extra_left -= 1;
+                    bytes[0] = 0xaa;
+                    return Ok(1);
+                }
                 self.time += 1;
                 return Ok(0);
             }
             bytes[0] = self.rx[self.offset];
             self.offset += 1;
             Ok(1)
+        }
+
+        fn try_echo(&mut self) -> Result<crate::transport::EchoEvent, Self::Error> {
+            use crate::transport::EchoEvent;
+            if let Some(&byte) = self.last_request.get(self.echo_pos) {
+                self.echo_pos += 1;
+                Ok(EchoEvent::Byte(byte))
+            } else {
+                Ok(EchoEvent::End)
+            }
         }
 
         fn try_transcript(
@@ -1289,10 +1452,15 @@ mod verified_tests {
             self.time = delivery_through;
             let mut raw = self.last_request.clone();
             if raw.len() == 4 {
-                raw.extend_from_slice(&self.rx);
+                // A missing slave leaves offset at the end of RX: capture
+                // the request echo alone instead of inventing a reply.
+                raw.extend_from_slice(&self.rx[self.offset..]);
+            }
+            if self.truncate && self.inject_fault && self.last_request[2] == 6 {
+                raw.pop();
             }
             if let Some((register, fault)) = self.transcript_fault {
-                if self.last_request[2] == register {
+                if self.last_request[2] == register && self.inject_fault {
                     match fault {
                         0 => {
                             raw.remove(0);
@@ -1304,9 +1472,13 @@ mod verified_tests {
                             raw[last] ^= 1;
                         }
                         4 => return Err(()),
+                        5 => raw.extend_from_slice(&[0xaa, 0x55]),
                         _ => unreachable!(),
                     }
                 }
+            }
+            if raw.len() > bytes.len() {
+                return Err(());
             }
             bytes[..raw.len()].copy_from_slice(&raw);
             self.offset = 8;
@@ -1318,16 +1490,48 @@ mod verified_tests {
         }
 
         fn try_cancel(&mut self) -> Result<Progress<Tick>, Self::Error> {
+            self.cancellation_started = true;
+            self.time += self.cancel_delay;
+            if self.cancel_never || self.cancel_pending != 0 {
+                self.cancel_pending = self.cancel_pending.saturating_sub(1);
+                return Ok(Progress::Pending);
+            }
+            self.cancel_completed = true;
             Ok(Progress::Complete(self.end))
+        }
+
+        fn try_finish_rx(
+            &mut self,
+            through: Tick,
+        ) -> Result<crate::transport::TailEvent, Self::Error> {
+            use crate::transport::TailEvent;
+            if self.offset < self.rx.len() {
+                return Ok(TailEvent::Byte(self.rx[self.offset]));
+            }
+            if self.extra_left != 0 {
+                return Ok(TailEvent::Byte(0xaa));
+            }
+            self.time = self.time.max(through);
+            Ok(TailEvent::Empty)
         }
 
         fn try_drain(&mut self, through: Tick) -> Result<Progress<()>, Self::Error> {
             self.time = self.time.max(through);
             self.offset = 8;
+            self.extra_left = 0;
+            assert!(self.cancel_completed);
+            self.recovery_drain += 1;
             Ok(Progress::Complete(()))
         }
 
-        fn try_idle(&mut self, _from: Tick, through: Tick) -> Result<Progress<()>, Self::Error> {
+        fn try_idle(&mut self, from: Tick, through: Tick) -> Result<Progress<()>, Self::Error> {
+            if self.cancellation_started {
+                assert!(self.cancel_completed);
+                self.recovery_idle += 1;
+            }
+            if self.strict_idle && self.time >= from {
+                return Err(());
+            }
             self.time = self.time.max(through);
             Ok(Progress::Complete(()))
         }
@@ -1357,6 +1561,166 @@ mod verified_tests {
     }
 
     #[test]
+    fn tmc21_surplus_absent() {
+        tmc21_surplus(Echo::Absent);
+    }
+
+    #[test]
+    fn tmc21_surplus_present() {
+        tmc21_surplus(Echo::Present);
+    }
+
+    fn tmc21_surplus(echo: Echo) {
+        for count in [1, 3] {
+            let mut bus = make(Model {
+                extra: Some((0x06, count)),
+                ..Model::default()
+            });
+            bus.echo = echo;
+            bus.initialize(budget()).unwrap();
+            assert!(bus
+                .read::<Ioin>(Address::new(0).unwrap(), budget())
+                .is_err());
+            assert_eq!(bus.state(), State::Recovering);
+        }
+    }
+
+    #[test]
+    fn tmc21_surplus_write_uncertain() {
+        for echo in [Echo::Absent, Echo::Present] {
+            let mut bus = make(Model {
+                extra: Some((0x80, 1)),
+                ..Model::default()
+            });
+            bus.echo = echo;
+            bus.initialize(budget()).unwrap();
+            let address = Address::new(0).unwrap();
+            assert!(matches!(
+                bus.write(address, Gconf::from_write(0x101).unwrap(), budget()),
+                Err(BusError::UncertainWrite(_))
+            ));
+            assert_eq!(bus.shadow(address, 0).unwrap().accepted, None);
+            bus.recover(budget()).unwrap();
+            let model = bus.transport.into_inner();
+            assert_eq!(
+                model.frames.iter().filter(|frame| frame.1 == 0x80).count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn tmc21_late_cancel() {
+        for echo in [Echo::Absent, Echo::Present, Echo::Transcript] {
+            let mut bus = make(Model {
+                cancel_delay: 1000,
+                strict_idle: true,
+                ..Model::default()
+            });
+            bus.echo = echo;
+            bus.initialize(budget()).unwrap();
+            let mut expired = budget();
+            expired.deadline = 1;
+            assert!(bus.read::<Ioin>(Address::new(0).unwrap(), expired).is_err());
+            assert_eq!(bus.state(), State::Recovering);
+            bus.recover(budget()).unwrap();
+            assert_eq!(bus.state(), State::Uninitialized);
+            bus.initialize(budget()).unwrap();
+            assert!(bus.read::<Ioin>(Address::new(0).unwrap(), budget()).is_ok());
+        }
+    }
+
+    #[test]
+    fn tmc21_cancel_pending_and_recovery_budget() {
+        for echo in [Echo::Absent, Echo::Present, Echo::Transcript] {
+            for (never, short, expected) in [
+                (false, false, true),
+                (true, false, false),
+                (false, true, false),
+            ] {
+                let mut bus = make(Model {
+                    cancel_pending: 2,
+                    cancel_never: never,
+                    cancel_delay: 1,
+                    strict_idle: true,
+                    ..Model::default()
+                });
+                bus.echo = echo;
+                bus.initialize(budget()).unwrap();
+                // Expire within the outbound write, after accepting its bytes.
+                let now = bus.transport.now().unwrap();
+                let mut transaction = budget();
+                transaction.deadline = now + 20;
+                let address = Address::new(0).unwrap();
+                assert!(matches!(
+                    bus.read::<Ioin>(address, transaction),
+                    Err(BusError::Transport(Error::Deadline))
+                ));
+                let mut recovery = budget();
+                if short {
+                    recovery.deadline = now + 100;
+                }
+                let recovered = bus.recover(recovery);
+                if expected {
+                    assert_eq!(recovered, Ok(()));
+                    assert_eq!(bus.state(), State::Uninitialized);
+                    bus.initialize(budget()).unwrap();
+                    assert!(bus.read::<Ioin>(address, budget()).is_ok());
+                } else {
+                    assert!(matches!(
+                        recovered,
+                        Err(BusError::Transport(Error::Deadline | Error::PollBudget))
+                    ));
+                    assert_eq!(bus.state(), State::Faulted);
+                }
+                let model = bus.transport.into_inner();
+                assert_eq!(model.recovery_drain, usize::from(expected));
+                if never {
+                    assert_eq!(model.recovery_idle, 0);
+                    assert!(!model.cancel_completed);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn tmc21_nominal_and_corrupt_reply() {
+        for echo in [Echo::Absent, Echo::Present, Echo::Transcript] {
+            let address = Address::new(0).unwrap();
+            let mut bus = make(Model::default());
+            bus.echo = echo;
+            bus.initialize(budget()).unwrap();
+            assert!(bus.read::<Ioin>(address, budget()).is_ok());
+            let mut bus = make(Model {
+                diagnostic_fault: Some((0x06, false)),
+                ..Model::default()
+            });
+            bus.echo = echo;
+            bus.initialize(budget()).unwrap();
+            assert!(matches!(
+                bus.read::<Ioin>(address, budget()),
+                Err(BusError::Decode(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn tmc21_truncated_reply() {
+        for echo in [Echo::Absent, Echo::Present, Echo::Transcript] {
+            let mut bus = make(Model {
+                truncate: true,
+                ..Model::default()
+            });
+            bus.echo = echo;
+            bus.initialize(budget()).unwrap();
+            assert!(bus
+                .read::<Ioin>(Address::new(0).unwrap(), budget())
+                .is_err());
+            assert_eq!(bus.state(), State::Recovering);
+        }
+    }
+
+    #[test]
     fn transcript_initializes_and_verifies_typed_write() {
         let mut bus = make(Model::default());
         bus.echo = Echo::Transcript;
@@ -1373,7 +1737,7 @@ mod verified_tests {
 
     #[test]
     fn transcript_rejects_malformed_reads_and_requires_recovery() {
-        for fault in 0..5 {
+        for fault in 0..6 {
             let mut bus = make(Model {
                 transcript_fault: Some((0x06, fault)),
                 ..Model::default()
@@ -1391,7 +1755,7 @@ mod verified_tests {
 
     #[test]
     fn transcript_write_failure_is_uncertain_and_never_replayed() {
-        for fault in [0, 1, 2, 4] {
+        for fault in [0, 1, 2, 4, 5] {
             let mut bus = make(Model {
                 transcript_fault: Some((0x80, fault)),
                 ..Model::default()
@@ -1407,6 +1771,8 @@ mod verified_tests {
             assert_eq!(bus.state(), State::Recovering);
             assert_eq!(bus.shadow(address, 0).unwrap().accepted, None);
             assert!(bus.write(address, value, budget()).is_err());
+            bus.recover(budget()).unwrap();
+            assert_eq!(bus.shadow(address, 0).unwrap().accepted, None);
             let model = bus.transport.into_inner();
             assert_eq!(
                 model.frames.iter().filter(|frame| frame.1 == 0x80).count(),
@@ -1436,10 +1802,107 @@ mod verified_tests {
         assert_eq!(shadow.observed.unwrap().value, 0x101);
         assert_eq!(bus.read::<Gconf>(address, budget()).unwrap().raw(), 0x101);
         let model = bus.transport.into_inner();
-        assert_eq!(&model.frames[..2], &[(0, 0x83, 0x200), (1, 0x83, 0x200)]);
+        assert_eq!(
+            &model.frames[..4],
+            &[(0, 0x83, 0x200), (1, 0x83, 0x200), (0, 6, 0), (1, 6, 0)]
+        );
         assert_eq!(
             model.frames.iter().filter(|frame| frame.1 == 0x81).count(),
             2
+        );
+    }
+
+    #[test]
+    fn tmc23_identity_rejects_bad_version_address_and_absence() {
+        let address = Address::new(1).unwrap();
+        for word in [0x20000004, 0x21000008] {
+            let mut model = Model::default();
+            model.words[1][6] = word;
+            let mut bus = make(model);
+            assert_eq!(
+                bus.initialize(budget()),
+                Err(BusError::IdentityMismatch {
+                    address,
+                    observed: word,
+                })
+            );
+            assert_eq!(bus.state(), State::Recovering);
+            assert_eq!(bus.shadow(address, 6).unwrap().observed, None);
+            let model = bus.into_transport().into_inner();
+            assert_eq!(
+                model.frames,
+                [(0, 0x83, 0x200), (1, 0x83, 0x200), (0, 6, 0), (1, 6, 0)]
+            );
+        }
+        let mut bus = make(Model {
+            absent_node: Some(1),
+            ..Model::default()
+        });
+        assert!(bus.initialize(budget()).is_err());
+        assert_eq!(bus.state(), State::Recovering);
+        let model = bus.into_transport().into_inner();
+        assert_eq!(model.frames.len(), 4);
+    }
+
+    #[test]
+    fn tmc23_transcript_missing_node_blocks_initialization() {
+        for missing in [0, 1] {
+            let mut bus = make(Model {
+                absent_node: Some(missing),
+                ..Model::default()
+            });
+            bus.echo = Echo::Transcript;
+            assert_eq!(
+                bus.initialize(budget()),
+                Err(BusError::Transport(Error::TranscriptLength {
+                    expected: 12,
+                    received: 4,
+                }))
+            );
+            assert_eq!(bus.state(), State::Recovering);
+            for raw in [0, 1] {
+                let address = Address::new(raw).unwrap();
+                for register in [3, 6] {
+                    let shadow = bus.shadow(address, register).unwrap();
+                    assert_eq!(shadow.accepted, None);
+                    assert_eq!(shadow.observed, None);
+                }
+                assert_eq!(bus.read::<Ioin>(address, budget()), Err(BusError::State));
+                assert_eq!(
+                    bus.write(address, Gconf::from_write(0x101).unwrap(), budget()),
+                    Err(BusError::State)
+                );
+            }
+            assert_eq!(bus.initialize(budget()), Err(BusError::State));
+            bus.recover(budget()).unwrap();
+            assert_eq!(bus.state(), State::Uninitialized);
+            let model = bus.into_transport().into_inner();
+            let expected = [(0, 0x83, 0x200), (1, 0x83, 0x200), (0, 6, 0), (1, 6, 0)];
+            assert_eq!(model.frames, expected[..3 + missing]);
+        }
+    }
+
+    #[test]
+    fn tmc23_accepted_w1c_can_leave_live_fault() {
+        let address = Address::new(0).unwrap();
+        let mut bus = make(Model {
+            sticky_driver_error: true,
+            ..Model::default()
+        });
+        bus.initialize(budget()).unwrap();
+        bus.clear_status(address, GstatClear::new(false, true), budget())
+            .unwrap();
+        let shadow = bus.shadow(address, 1).unwrap();
+        assert_eq!(shadow.accepted, None);
+        assert_eq!(shadow.observed.unwrap().value & 2, 2);
+        let model = bus.into_transport().into_inner();
+        assert_eq!(
+            model
+                .frames
+                .iter()
+                .filter(|frame| **frame == (0, 0x81, 2))
+                .count(),
+            1
         );
     }
 
@@ -1700,10 +2163,36 @@ mod verified_tests {
     }
 
     #[test]
+    fn tmc23_config_rejects_mode_mismatch_with_spread_low() {
+        let address = Address::new(0).unwrap();
+        let mut model = Model {
+            spread: true,
+            ..Model::default()
+        };
+        model.words[0][6] = 0x21000001;
+        let mut bus = make(model);
+        bus.initialize(budget()).unwrap();
+        assert!(matches!(
+            bus.apply_config(address, &motor_config(), budget()),
+            Err(ApplyError {
+                stage: Stage::Global,
+                confirmed_writes: 4,
+                cause: ApplyCause::Bus(BusError::UncertainWrite(WriteFailure::ReadbackMismatch {
+                    mask: 4,
+                    ..
+                }))
+            })
+        ));
+        assert_eq!(bus.state(), State::Recovering);
+        let model = bus.into_transport().into_inner();
+        assert!(!model.frames.iter().any(|frame| frame.1 == 0x90));
+    }
+
+    #[test]
     fn config_order_and_other_node() {
         let address = Address::new(0).unwrap();
         let mut model = Model::default();
-        model.words[0][6] = 1;
+        model.words[0][6] = 0x21000001;
         let mut bus = make(model);
         bus.initialize(budget()).unwrap();
         let other = bus.shadow(Address::new(1).unwrap(), 3);
@@ -1767,7 +2256,7 @@ mod verified_tests {
             drop_write: Some(0x10),
             ..Model::default()
         };
-        model.words[0][6] = 1;
+        model.words[0][6] = 0x21000001;
         let mut bus = make(model);
         bus.initialize(budget()).unwrap();
         assert!(matches!(
@@ -1792,7 +2281,7 @@ mod verified_tests {
     fn config_shared_budget() {
         let address = Address::new(0).unwrap();
         let mut model = Model::default();
-        model.words[0][6] = 1;
+        model.words[0][6] = 0x21000001;
         let mut bus = make(model);
         bus.initialize(budget()).unwrap();
         let error = bus
@@ -1821,7 +2310,7 @@ mod verified_tests {
         let address = Address::new(0).unwrap();
         let other = Address::new(1).unwrap();
         let mut model = Model::default();
-        model.words[0][6] = 1;
+        model.words[0][6] = 0x21000001;
         let mut bus = make(model);
         bus.initialize(budget()).unwrap();
         bus.sequence = u64::MAX - 3;
