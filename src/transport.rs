@@ -112,6 +112,13 @@ pub enum TailEvent {
 pub trait Uart {
     type Error;
 
+    /// Fixed adapter timing and echo policy, when configured independently.
+    /// Adapters without a fixed profile may return None. This is a purely
+    /// logical query: no UART I/O, clock observation or hardware changes.
+    fn configuration(&self) -> Option<(Timing, Echo)> {
+        None
+    }
+
     fn now(&mut self) -> Tick;
     fn arm_rx(&mut self) -> Result<(), Self::Error>;
     fn try_write(&mut self, bytes: &[u8]) -> Result<usize, Self::Error>;
@@ -264,6 +271,10 @@ impl<U: Uart> Transport<U> {
             uart,
             clock: Clock::Fresh,
         }
+    }
+
+    pub(crate) fn configuration(&self) -> Option<(Timing, Echo)> {
+        self.uart.configuration()
     }
 
     pub fn into_inner(self) -> U {
