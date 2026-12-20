@@ -1,0 +1,397 @@
+=== baseline-M01-crc.log
+test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test public_api_lifecycle ... FAILED
+failures:
+thread 'public_api_lifecycle' (1549) panicked at tests/integration.rs:92:9:
+assertion `left == right` failed
+  left: 77
+ right: 208
+failures:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+=== baseline-M02-mask.log
+test bus::verified_tests::ordinary_write_mismatch_and_w1c_policy ... FAILED
+test bus::verified_tests::regression_pin_dependent_readback ... FAILED
+test bus::verified_tests::initialize_all_then_typed_transactions ... FAILED
+test bus::verified_tests::tmc21_surplus_write_uncertain ... FAILED
+test bus::verified_tests::transcript_initializes_and_verifies_typed_write ... FAILED
+test bus::verified_tests::transcript_write_failure_is_uncertain_and_never_replayed ... FAILED
+test bus::verified_tests::tmc23_transcript_missing_node_blocks_initialization ... FAILED
+failures:
+thread 'bus::verified_tests::ordinary_write_mismatch_and_w1c_policy' (2904) panicked at src/bus.rs:1984:57:
+thread 'bus::verified_tests::regression_pin_dependent_readback' (2907) panicked at src/bus.rs:2042:53:
+thread 'bus::verified_tests::initialize_all_then_typed_transactions' (2902) panicked at src/bus.rs:1797:46:
+thread 'bus::verified_tests::tmc21_surplus_write_uncertain' (2916) panicked at src/bus.rs:1599:61:
+thread 'bus::verified_tests::transcript_initializes_and_verifies_typed_write' (2922) panicked at src/bus.rs:1729:53:
+thread 'bus::verified_tests::transcript_write_failure_is_uncertain_and_never_replayed' (2924) panicked at src/bus.rs:1766:50:
+thread 'bus::verified_tests::tmc23_transcript_missing_node_blocks_initialization' (2921) panicked at src/bus.rs:1872:65:
+failures:
+test result: FAILED. 29 passed; 7 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+=== baseline-M03-shift.log
+test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test prepare_motion_modes ... FAILED
+failures:
+thread 'prepare_motion_modes' (4310) panicked at tests/config.rs:57:5:
+assertion `left == right` failed
+  left: 245
+ right: 237
+failures:
+test result: FAILED. 6 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+=== baseline-M04-round.log
+test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test tmc23_reference_vectors ... FAILED
+failures:
+thread 'tmc23_reference_vectors' (5728) panicked at tests/helpers.rs:221:5:
+assertion `left == right` failed
+  left: 1
+ right: 2
+failures:
+test result: FAILED. 9 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+=== baseline-M05-stage-extra.log
+test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+=== baseline-M06-reserve-extra.log
+test bus::verified_tests::config_shared_budget ... FAILED
+test bus::verified_tests::diagnostics_cumulative_budget ... FAILED
+test bus::tests::cumulative_budget ... FAILED
+failures:
+thread 'bus::verified_tests::config_shared_budget' (8614) panicked at src/bus.rs:2296:14:
+thread 'bus::verified_tests::diagnostics_cumulative_budget' (8618) panicked at src/bus.rs:2412:9:
+assertion `left == right` failed
+  left: Ok(Diagnostics { address: Address(0), epoch: 1, sequence: 1, raw: RawDiagnostics { gstat_before: Gstat(0), driver: DrvStatus(0), pins: Ioin(553648128), stall: SgResult(0), step: Tstep(0), position: Mscnt(0), phase_targets: Mscuract(0), pwm_scale: PwmScale(0), pwm_auto: PwmAuto(0), gstat_after: Gstat(0) } })
+ right: Err(Transport(PollBudget))
+thread 'bus::tests::cumulative_budget' (8606) panicked at src/bus.rs:1196:9:
+assertion `left == right` failed
+  left: Ok(())
+ right: Err(Transport(PollBudget))
+failures:
+test result: FAILED. 33 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+=== baseline-M07-state.log
+test bus::verified_tests::lost_write_blocks_ready_and_invalidates ... FAILED
+test bus::tests::recovery_and_fault_latch ... FAILED
+test bus::verified_tests::tmc21_late_cancel ... FAILED
+test bus::verified_tests::tmc21_cancel_pending_and_recovery_budget ... FAILED
+test bus::verified_tests::transcript_rejects_malformed_reads_and_requires_recovery ... FAILED
+test bus::verified_tests::tmc23_transcript_missing_node_blocks_initialization ... FAILED
+failures:
+thread 'bus::verified_tests::lost_write_blocks_ready_and_invalidates' (9995) panicked at src/bus.rs:1950:9:
+assertion `left == right` failed
+  left: Faulted
+ right: Uninitialized
+thread 'bus::tests::recovery_and_fault_latch' (9984) panicked at src/bus.rs:1165:9:
+assertion `left == right` failed
+  left: Faulted
+ right: Uninitialized
+thread 'bus::verified_tests::tmc21_late_cancel' (10004) panicked at src/bus.rs:1627:13:
+assertion `left == right` failed
+  left: Faulted
+ right: Uninitialized
+thread 'bus::verified_tests::tmc21_cancel_pending_and_recovery_budget' (10003) panicked at src/bus.rs:1666:21:
+assertion `left == right` failed
+  left: Faulted
+ right: Uninitialized
+thread 'bus::verified_tests::transcript_rejects_malformed_reads_and_requires_recovery' (10015) panicked at src/bus.rs:1752:13:
+assertion `left == right` failed
+  left: Faulted
+ right: Uninitialized
+thread 'bus::verified_tests::tmc23_transcript_missing_node_blocks_initialization' (10013) panicked at src/bus.rs:1878:13:
+assertion `left == right` failed
+  left: Faulted
+ right: Uninitialized
+failures:
+test result: FAILED. 30 passed; 6 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+=== baseline-M08-invalidate.log
+test bus::verified_tests::diagnostics_abort_without_publishing ... FAILED
+test bus::verified_tests::config_sequence_exhaustion_invalidates_partial_application ... FAILED
+test bus::verified_tests::config_preflight_and_partial_failure ... FAILED
+test bus::verified_tests::ordinary_write_mismatch_and_w1c_policy ... FAILED
+test bus::verified_tests::regression_final_reset_sweep ... FAILED
+failures:
+thread 'bus::verified_tests::diagnostics_abort_without_publishing' (11367) panicked at src/bus.rs:2399:13:
+assertion `left == right` failed
+  left: Some(Sample { value: 512, epoch: 1, sequence: 0 })
+ right: None
+thread 'bus::verified_tests::config_sequence_exhaustion_invalidates_partial_application' (11363) panicked at src/bus.rs:2325:9:
+assertion `left == right` failed
+  left: Some(Sample { value: 335609936, epoch: 1, sequence: 18446744073709551615 })
+ right: None
+thread 'bus::verified_tests::config_preflight_and_partial_failure' (11362) panicked at src/bus.rs:2270:9:
+assertion `left == right` failed
+  left: Some(Sample { value: 448, epoch: 1, sequence: 6 })
+ right: None
+thread 'bus::verified_tests::ordinary_write_mismatch_and_w1c_policy' (11371) panicked at src/bus.rs:1989:9:
+assertion `left == right` failed
+  left: Some(Sample { value: 7936, epoch: 1, sequence: 2 })
+ right: None
+thread 'bus::verified_tests::regression_final_reset_sweep' (11372) panicked at src/bus.rs:2129:13:
+assertion `left == right` failed
+  left: Some(Sample { value: 512, epoch: 1, sequence: 0 })
+ right: None
+failures:
+test result: FAILED. 31 passed; 5 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+=== baseline-M09-node-alias.log
+test result: ok. 36 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+test public_api_lifecycle ... FAILED
+failures:
+thread 'public_api_lifecycle' (12810) panicked at tests/integration.rs:250:46:
+failures:
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+=== candidate-M01-crc.log
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s
+test tmc24_literal_uart_vectors ... FAILED
+failures:
+thread 'tmc24_literal_uart_vectors' (14221) panicked at tests/tmc24_datasheet.rs:21:5:
+assertion `left == right` failed
+  left: [5, 0, 0, 255]
+ right: [5, 0, 0, 72]
+failures:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.01s
+
+=== candidate-M02-mask.log
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s
+test tmc24_write_masks_from_register_tables ... FAILED
+failures:
+thread 'tmc24_write_masks_from_register_tables' (15646) panicked at tests/tmc24_datasheet.rs:76:9:
+assertion `left == right` failed: register 0x00
+  left: 510
+ right: 511
+failures:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+=== candidate-M03-shift.log
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s
+test tmc24_write_masks_from_register_tables ... FAILED
+failures:
+thread 'tmc24_write_masks_from_register_tables' (17071) panicked at tests/tmc24_datasheet.rs:80:5:
+assertion `left == right` failed
+  left: 16
+ right: 8
+failures:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+=== candidate-M04-round.log
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.00s
+test tmc24_physical_vectors_and_rounding_boundaries ... FAILED
+failures:
+thread 'tmc24_physical_vectors_and_rounding_boundaries' (18496) panicked at tests/tmc24_datasheet.rs:177:18:
+failures:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+=== candidate-M05-stage-extra.log
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+test tmc24_echo_modes_and_stage_caps ... FAILED
+failures:
+thread 'tmc24_echo_modes_and_stage_caps' (19917) panicked at tests/integration.rs:740:5:
+assertion `left == right` failed
+  left: ["arm", "write", "complete", "echo", "echo"]
+ right: ["arm", "write", "complete", "echo"]
+failures:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.01s
+
+=== candidate-M06-reserve-extra.log
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+test tmc24_budget_boundaries_and_actual_calls ... FAILED
+failures:
+thread 'tmc24_budget_boundaries_and_actual_calls' (21338) panicked at tests/integration.rs:487:13:
+assertion failed: m.polls.len() <= polls as usize
+failures:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+=== candidate-M07-state.log
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+test tmc24_uncertain_write_and_recovery_budget ... FAILED
+failures:
+thread 'tmc24_uncertain_write_and_recovery_budget' (22759) panicked at tests/integration.rs:526:9:
+assertion `left == right` failed
+  left: Uninitialized
+ right: Faulted
+failures:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+=== candidate-M08-invalidate.log
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+test tmc24_public_mirror_provenance_across_epochs ... FAILED
+failures:
+thread 'tmc24_public_mirror_provenance_across_epochs' (24180) panicked at tests/integration.rs:594:5:
+assertion `left == right` failed
+  left: Some(Shadow { requested: Some(257), accepted: Some(Sample { value: 257, epoch: 1, sequence: 1 }), observed: None })
+ right: Some(Shadow { requested: Some(257), accepted: None, observed: None })
+failures:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+=== candidate-M09-node-alias.log
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+test tmc24_public_mirror_provenance_across_epochs ... FAILED
+failures:
+thread 'tmc24_public_mirror_provenance_across_epochs' (25601) panicked at tests/integration.rs:574:5:
+assertion `left == right` failed
+  left: Some(Shadow { requested: Some(257), accepted: Some(Sample { value: 257, epoch: 1, sequence: 1 }), observed: Some(Sample { value: 384, epoch: 1, sequence: 3 }) })
+ right: Some(Shadow { requested: None, accepted: None, observed: Some(Sample { value: 0, epoch: 1, sequence: 2 }) })
+failures:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+=== candidate-M10-epoch.log
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 37 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 10 filtered out; finished in 0.00s
+test tmc24_public_mirror_provenance_across_epochs ... FAILED
+failures:
+thread 'tmc24_public_mirror_provenance_across_epochs' (27022) panicked at tests/integration.rs:560:5:
+assertion `left == right` failed
+  left: Some(Sample { value: 512, epoch: 2, sequence: 0 })
+ right: Some(Sample { value: 512, epoch: 1, sequence: 0 })
+failures:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+=== candidate-M11-sequence.log
+test bus::stored_shadow_tests::tmc24_storage_preserves_all_validity_combinations_and_full_sequences ... FAILED
+failures:
+thread 'bus::stored_shadow_tests::tmc24_storage_preserves_all_validity_combinations_and_full_sequences' (28435) panicked at src/bus.rs:2520:21:
+assertion `left == right` failed
+  left: Shadow { requested: None, accepted: None, observed: Some(Sample { value: 0, epoch: 1, sequence: 0 }) }
+ right: Shadow { requested: None, accepted: None, observed: Some(Sample { value: 0, epoch: 1, sequence: 18446744073709551615 }) }
+failures:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 36 filtered out; finished in 0.00s
+
+=== candidate-M12-validity.log
+test bus::stored_shadow_tests::tmc24_storage_preserves_all_validity_combinations_and_full_sequences ... FAILED
+failures:
+thread 'bus::stored_shadow_tests::tmc24_storage_preserves_all_validity_combinations_and_full_sequences' (29848) panicked at src/bus.rs:2520:21:
+assertion `left == right` failed
+  left: Shadow { requested: None, accepted: Some(Sample { value: 0, epoch: 1, sequence: 0 }), observed: None }
+ right: Shadow { requested: None, accepted: None, observed: Some(Sample { value: 0, epoch: 1, sequence: 18446744073709551615 }) }
+failures:
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 36 filtered out; finished in 0.00s
