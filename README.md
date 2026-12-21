@@ -2,7 +2,7 @@
 
 A hardware-agnostic, allocation-free Rust `no_std` driver for the Trinamic TMC2209 stepper motor driver, with an optional experimental ESP32-S3 UART adapter.
 
-**Status:** preparing version 0.1.0; not published on crates.io. The generic core has software qualification coverage; ESP32-S3 has functional bench evidence within the tested envelope, not physical timing or safety certification.
+**Status:** preparing version 0.1.0; not published on crates.io. See [verification and supported scope](docs/qualification.md).
 
 ## Features
 
@@ -44,7 +44,7 @@ cargo +esp build --release --locked --bin basic
 cargo +esp build --release --locked --bin tmc2209-s3-probe
 ```
 
-`basic` is the primary example (230400 baud, two addresses, one-shot motion with a fresh BOOT authorization). The read-only IOIN probe must be selected explicitly; its historical default rate is 19200 baud. A build does not flash hardware. The configured runner for `cargo run` does flash and execute, so never use a bare run command for the probe.
+`basic` is the primary example (230400 baud, two addresses, one-shot motion with a fresh BOOT authorization). The read-only IOIN probe must be selected explicitly; its default rate is 19200 baud. A build does not flash hardware. The configured runner for `cargo run` does flash and execute, so never use a bare run command for the probe.
 
 See the [ESP32-S3 example guide](https://github.com/iobewi/rust-tmc2209/blob/main/examples/esp32-s3/README.md) for complete prerequisites and binary roles. The nested project is not included in the crate archive.
 
@@ -54,7 +54,7 @@ See [operating limits](docs/limitations.md) before use, particularly electrical 
 
 ## Development
 
-See [reproducible builds and local packaging](docs/reproducible-builds.md), [contributing](https://github.com/iobewi/rust-tmc2209/blob/main/CONTRIBUTING.md), [changelog](CHANGELOG.md) and [references](docs/references.md). The historical qualification reports remain in the repository.
+See [reproducible builds and local packaging](docs/reproducible-builds.md), [contributing](https://github.com/iobewi/rust-tmc2209/blob/main/CONTRIBUTING.md), [changelog](CHANGELOG.md) [references](docs/references.md), and [qualification summary](docs/qualification.md).
 
 ## License
 

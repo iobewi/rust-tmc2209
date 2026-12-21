@@ -1,9 +1,9 @@
 # Public API usage
 
-The generic core owns no GPIO. The optional experimental ESP32-S3 adapter
-is described in esp-integration.md; it is not yet physically qualified.
+The generic core owns no GPIO. The optional experimental [ESP32-S3 adapter](esp-integration.md)
+has functional bench evidence, not a physical timing guarantee.
 An application supplies a bounded Uart implementation, a conservative
-Timing model and a fixed address topology. Read architecture.md before
+Timing model and a fixed address topology. Read [architecture](architecture.md) before
 implementing the adapter. Echo::Absent is valid only when local echo
 is genuinely absent. Echo::Present requires independent classification;
 Echo::Transcript is the opt-in complete transcript policy with the

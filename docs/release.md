@@ -1,10 +1,10 @@
 # First release procedure (not executed)
 
-TMC-26 prepares the first release but must retain `publish = false`.
+The initial release is still unpublished; retain `publish = false` until separately authorized.
 
-1. Independently qualify TMC-26 on the exact candidate; resolve license,
-   rights, metadata, documentation and archived package checks, and record
-   the final audit dispositions. Obtain maintainer approval and merge.
+1. Review the [qualification summary](qualification.md), verify the exact
+   release candidate, license and distribution rights, documentation and
+   standalone package checks. Obtain maintainer approval.
 2. Obtain separate explicit authorization to publish. Verify the crate
    name against the registry API/index, package version, dependency
    licensing and distribution rights. Review the exact public contents;
@@ -20,5 +20,6 @@ TMC-26 prepares the first release but must retain `publish = false`.
    docs.rs, then build/test an independent consumer using the actual
    registry dependency. Record results; never overwrite a release.
 
-No publication, registration, tag, release or workflow activation has
-occurred under TMC-26. Registry uploads cannot be replaced in place.
+Registry uploads cannot be replaced in place. Do not distribute proprietary
+reference documents or compiled firmware without verifying the applicable
+third-party licensing and notice obligations.

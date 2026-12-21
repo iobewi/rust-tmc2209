@@ -4,7 +4,7 @@
 
 The crate models the TMC2209 IC, not a particular module or motion controller. STEP/DIR pulse generation, acceleration ramps, PID, GPIO ownership, emergency stop policy and board power sequencing are application responsibilities. The crate provides register-level configuration for STEP/DIR and the internal velocity generator.
 
-Production code shall be no_std, allocation-free, integer-only, and forbid unsafe code. No unbounded waits, silent truncation, or panics on external input. Dependencies require explicit review. Host qualification may use independent floating-point oracles.
+The core is `no_std`, allocation-free, integer-only, and forbids unsafe code. Operations use checked arithmetic and bounded waits; adapters must implement the documented timing contract. Dependencies require explicit review.
 
 ## Implemented layers
 
@@ -21,7 +21,7 @@ Production code shall be no_std, allocation-free, integer-only, and forbid unsaf
 | config | Pure preparation of motor configuration |
 | diagnostics | Register-derived diagnostic interpretation |
 
-TMC-00 through TMC-10 are independently qualified. TMC-11 covers public API integration and target compatibility. Physical adapter and board validation remain TMC-12.
+The optional ESP32-S3 adapter implements the same transport contract. Other targets can supply their own adapter.
 
 ## Transport and transactions (datasheet chapter 4)
 
@@ -36,7 +36,7 @@ It requires an intact request, exclusive master, no unsolicited traffic
 and lossless ordered RX or reported failure. It does not establish an
 independent echo boundary or exclude compensating corruption. Unsupported
 adapters fail closed; the default strict echo policy is unchanged.
-See TMC-19B-R1. No motor or production deployment is qualified by this mode.
+Transcript validation does not establish a physical timing guarantee or authorize motor operation.
 
 ### Timing and recovery
 
@@ -55,7 +55,7 @@ Bus states: Uninitialized, Initializing, Ready, Recovering, Faulted. Application
 5. Read IFCNT as baseline, write NODECONF with SENDDELAY=2 exactly once, read IFCNT again and require modulo-256 delta exactly one. Read GSTAT again and require reset still clear. Never clear GSTAT during or after this verification to make it pass. Any observed reset, missing node, invalid reply, unexpected counter delta or unmet guard aborts initialization.
 6. After all nodes pass, perform a final guarded GSTAT sweep of every configured node. After the final guard and drain complete, enter Ready. This establishes confirmed NODECONF acceptance under the documented no-reset/no-other-writer assumptions, not physical timing measurement or motor readiness.
 
-Throughout steps 1–6 apply the full conservative guard after **every** transmission, including writes and probes, before **any** next transmission (even to the same node): use T + 280 B + G + M + L with idle and complete drain as above. Parse expected echo/reply within the bounded window before draining residual bytes; invalid or missing responses abort rather than being hidden by drainage. This also covers other nodes' parser recovery after short-delay replies. No ordinary transaction is permitted until all nodes are confirmed. A failed initialization leaves the bus non-Ready; perform bounded recovery and require explicit restart, or Faulted if quiescence cannot be established. The missed-bootstrap case may proceed only if the subsequent guarded verification succeeds. Bench qualification must observe the earliest reply, actual SENDDELAY and recovery at both nodes.
+Throughout steps 1–6 apply the full conservative guard after **every** transmission, including writes and probes, before **any** next transmission (even to the same node): use T + 280 B + G + M + L with idle and complete drain as above. Parse expected echo/reply within the bounded window before draining residual bytes; invalid or missing responses abort rather than being hidden by drainage. This also covers other nodes' parser recovery after short-delay replies. No ordinary transaction is permitted until all nodes are confirmed. A failed initialization leaves the bus non-Ready; perform bounded recovery and require explicit restart, or Faulted if quiescence cannot be established. The missed-bootstrap case may proceed only if the subsequent guarded verification succeeds. Validate earliest response timing, the configured SENDDELAY and recovery behavior on the intended hardware before relying on the bus contract.
 
 An unexpected reset indication, lost communication or ambiguous attribution exits Ready. Invalidate affected state and repeat the entire bootstrap across the configured topology after recovery. A reset that is asynchronous and unobservable cannot be excluded purely by UART; ordinary operation assumes stable supplies and no reset during a transaction, and the adapter/application must detect or prevent violations where stronger guarantees are required. Probes and recovery cannot guarantee lossless operation during arbitrary repeated resets. No motor activation is authorized by initialization alone.
 
@@ -77,9 +77,9 @@ Accept explicit board parameters (sense resistor, clock and applicable reference
 
 ## Hardware integration
 
-Qualification uses two BTT V1.3 modules on a shared UART with distinct hardware addresses and independently controlled STEP/DIR/ENN. Connect both P1A.5 (UART_RX/PDN_UART) to the common bus, leave P1A.4 (UART_TX) isolated with R10 unpopulated, connect master RX directly and TX via 1 kohm as in figure 4.1. Use common ground and compatible VIO (3.3 V for ESP32-P4); MS1/MS2 select addresses 0 and 1 (00 and 01 with MS1 the low bit). Keep ENN high during configuration; application controls safe activation. UART loss does not guarantee stopping an actuator. Board wiring, power supply, bulk decoupling and signal timing must be validated on the bench before power-stage tests.
+The application owns the physical bus and power-stage enable signals. Use distinct hardware addresses, compatible VIO, common ground and independent ENN/STEP inhibition during initialization. UART loss does not guarantee stopping an actuator. Verify the actual module wiring, decoupling, power supply and signal timing before use. For the ESP32-S3 adapter and BTT V1.3 wiring example (3.3 V VIO), see [ESP32-S3 integration](esp-integration.md).
 
-### TMC-07 readback and transaction evidence
+### Register-specific readback and transaction evidence
 
 Ordinary NODECONF writes require SENDDELAY >= 2 for multiple nodes.
 An IFCNT word with nonzero reserved bits is rejected, not truncated.
@@ -99,8 +99,7 @@ during transactions; the adapter must establish timing bounds over
 all supported clock/configuration changes, including FACTORY_CONF.
 The prepared configuration path additionally verifies en_SpreadCycle
 against the requested mode under its stable-SPREAD-low precondition.
-An ordinary GCONF write retains the conservative mask. Physical readback
-semantics remain a hardware verification item.
+An ordinary GCONF write retains the conservative mask. Validate pin-dependent readback semantics on the intended hardware.
 FACTORY_CONF is a volatile expert trim override: FCLKTRIM affects oscillator
 timing (without a guaranteed frequency span), OTTRIM changes temperature
 thresholds. Preserve factory trim by default. A confirmed UART write is
