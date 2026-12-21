@@ -4,7 +4,7 @@
 
 Use Rust/Cargo 1.100.1, rustfmt, Clippy, and the
 `riscv32imafc-unknown-none-elf` target (root rust-toolchain.toml).
-Both Cargo.lock files remain unchanged. The generic default crate is no_std
+Use the committed lockfiles. The generic default crate is no_std
 and requires no ESP toolchain.
 
 ## ESP32-S3 (Linux x86_64)
@@ -19,8 +19,8 @@ do not silently upgrade the compiler or HAL to work around it.
 From a clean checkout, with rustup, curl, tar, sha256sum and Python 3:
 
 ```sh
-scripts/install-xtensa.sh "$HOME/tmc25-esp"
-export PATH="$HOME/tmc25-esp/xtensa-esp-elf/bin:$PATH"
+scripts/install-xtensa.sh "$HOME/tmc-esp"
+export PATH="$HOME/tmc-esp/xtensa-esp-elf/bin:$PATH"
 scripts/check-xtensa.sh
 ```
 
@@ -31,7 +31,7 @@ with the same release archives named rust.tar.xz, src.tar.xz, gcc.tar.xz.
 Other host operating systems require a separately qualified installation.
 If an existing `esp` alias is in use, inspect it before relinking.
 The build script verifies rustc, Cargo and GCC/ld versions, builds all
-ordinary binaries and every historical UART/qualification configuration,
+ordinary binaries and every supported UART/qualification build configuration,
 and checks the reported executable names and ELF architecture. The
 qualification executables must appear only with uart-qualification.
 No flash or hardware is required.
@@ -44,8 +44,7 @@ cargo +esp build --release --locked --bin tmc2209-s3-probe
 ```
 
 The default example remains basic; the probe must always be selected
-explicitly. Existing linker RWX warnings are historical; they are not a
-successful-link criterion by themselves.
+explicitly. Known linker RWX warnings do not establish link success or failure by themselves.
 
 ## Cargo distribution
 
@@ -55,8 +54,7 @@ checkout, tests debug/release, documents and builds RISC-V, and builds a
 minimal no_std path-dependency consumer. No registry upload occurs.
 
 The Cargo manifest includes the crate sources, lockfile, README, relevant
-documentation, MIT license, changelog and autonomous tests. It excludes historical qualification
-reports/captures, CI files and nested ESP32-S3 package; the latter remains
+documentation, MIT license, changelog and autonomous tests. It excludes CI files and the nested ESP32-S3 package; the latter remains
 available in the repository. Seven repository-only test files exercise
 the actual example implementation, including its profiles; they remain
 part of normal root cargo test and strict Clippy. The UART request parser
