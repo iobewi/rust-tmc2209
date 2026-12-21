@@ -1,5 +1,27 @@
 # ESP32-S3 examples and qualification firmware
 
+## Choose an executable
+
+Use the [public integration guide](../../docs/esp-integration.md) and
+[operating limits](../../docs/limitations.md). These are separate binaries,
+not one configurable production application.
+
+| Binary | Role |
+|---|---|
+| `basic` | Main two-node example, 230400 baud, one-shot motion |
+| `tmc2209-s3-probe` | Read-only IOIN probe, historical 19200 baud by default |
+| `integration` | Inhibited bus initialization and diagnostics |
+| `configuration` | Inhibited configuration profiles and verification |
+| `motion` | Historical supervised STEP/DIR motion bench |
+| `vibration` | Historical interactive vibration investigation |
+| `uart_qualification`, `console_qualification`, `overflow_qualification` | Inhibited qualification-only binaries requiring `uart-qualification` |
+
+The historical TMC-12 through TMC-25 notes below retain their original
+context, profiles and laboratory procedures; ordinary users do not need
+access to that laboratory to build or understand the generic driver.
+Always use the explicit binary selection; flashing and execution require
+separate verified physical prerequisites.
+
 ## Basic usage (default executable)
 
 `basic` is the minimal two-node UART usage example. Build from this directory:

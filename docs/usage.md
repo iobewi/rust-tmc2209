@@ -5,11 +5,65 @@ is described in esp-integration.md; it is not yet physically qualified.
 An application supplies a bounded Uart implementation, a conservative
 Timing model and a fixed address topology. Read architecture.md before
 implementing the adapter. Echo::Absent is valid only when local echo
-is genuinely absent; otherwise the adapter must classify echo separately.
+is genuinely absent. Echo::Present requires independent classification;
+Echo::Transcript is the opt-in complete transcript policy with the
+limitations described in [operating limits](limitations.md).
+
 
 Keep ENN high and STEP inhibited during initialization and configuration.
 Use stable low SPREAD for the supported configuration profile. No
 successful software operation authorizes activation by itself.
+
+## Start a bus
+
+Provide an implementation of `transport::Uart` for the target hardware.
+Every primitive must return within an independently established finite
+bound, including error paths; the synchronous core cannot preempt a
+blocked primitive. Use one monotonic non-wrapping tick unit for all
+timing bounds and deadlines. Implement independent echo classification,
+a complete transcript, or an actually echo-free path as appropriate.
+Do not implement proof methods as unconditional success. See the trait
+documentation for the required completion, RX tail, cancellation,
+drainage and idle contracts.
+
+The following generic function accepts the initialized hardware adapter,
+the justified timing/profile, and separate fresh absolute budgets.
+The application has already established electrical quiescence and
+inhibition. All bootstrap writes and reads are guarded; successful IOIN
+does not prove physical uniqueness of a strapped address.
+
+```rust
+use rust_tmc2209::{
+    address::Address,
+    bus::{Budget, Bus, BusError},
+    registers::Ioin,
+    transport::{Echo, Timing, Transport, Uart},
+};
+
+fn connect<U: Uart>(
+    uart: U,
+    address: Address,
+    timing: Timing,
+    echo: Echo,
+    init: Budget,
+    identify: Budget,
+    diagnostics: Budget,
+) -> Result<Bus<U>, BusError<U::Error>> {
+    let mut bus = Bus::new(Transport::new(uart), &[address], timing, echo)?;
+    bus.initialize(init)?;
+    let _identity = bus.read::<Ioin>(address, identify)?;
+    let _snapshot = bus.diagnostics(address, diagnostics)?;
+    Ok(bus)
+}
+```
+
+The budgets contain `deadline`, `total_polls` and `stage_polls`.
+Calculate each from the target's monotonic clock and conservative
+operation reservation; ensure each remains fresh when the operation
+starts. Initialize all physical addresses together for a multi-node bus
+instead of creating independent owners for the same wire.
+
+## Configure and command
 
 Example (illustrative, not a recommended motor tuning):
 

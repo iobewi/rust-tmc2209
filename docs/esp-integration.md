@@ -1,4 +1,44 @@
-# ESP integration — TMC-12
+# ESP32-S3 integration
+
+## Current public entry point
+
+Enable the optional `esp32s3` feature in your target application. It selects
+esp-hal 1.1.1 and esp-rom-sys 0.1.4; the generic default remains independent
+of these dependencies. Only ESP32-S3 is implemented; ESP32-P4 is not an
+adapter target. Use the [qualified toolchain](reproducible-builds.md).
+
+For the known two-node example, use UART1 TX GPIO9 through 1 kOhm to the
+shared GPIO8 RX/PDN_UART line, with GPIO17 monitoring that same bus.
+The BTT V1.3 module-specific wiring leaves UART_TX isolated when R10 is
+unpopulated. Use common ground, compatible 3.3 V VIO, MS1/MS2 unique
+addresses 0 and 1, stable low SPREAD, VM present and stable before MCU
+initialization, and independently inhibited ENN and STEP. Verify the
+actual carrier schematic and power/current requirements; these are
+example wiring assumptions, not generic defaults.
+
+The current adapter takes an owned `EspPort`, creates an `EspUart` with
+explicit timing and echo policy, and requires successful `initialize_rx`
+while inhibited before constructing a Bus. The basic example uses
+230400 baud and Transcript; historical probe/rate configurations differ.
+No production physical guarantee is asserted. Read
+[operating limitations](limitations.md) before any actual execution.
+
+From the nested example directory, compile with
+`cargo +esp build --release --locked --bin basic` or select
+`--bin tmc2209-s3-probe` for the read-only IOIN probe. Build only is
+distinct from flash/run. The repository example README documents actual
+pins, setup and motion authorization. The probe defaults to 19200 baud,
+not the basic profile.
+
+## Historical implementation record
+
+The following original milestone notes describe successive candidates,
+not instructions to replace the current API. The later TMC-22 sections
+supersede early proposed HAL RX paths; the final RX overflow recovery
+section records the observed stale-RX correction. For the current contract
+use the source rustdoc and the public entry point above.
+
+### TMC-12 initial design
 
 One crate and one functional API. Keep the qualified generic core and
 transport::Uart contract unchanged. Add adapter/mod.rs and adapter/esp.rs
