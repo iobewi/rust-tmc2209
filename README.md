@@ -1,59 +1,61 @@
 # rust-tmc2209
 
-Independent, hardware-agnostic Rust driver for the Trinamic TMC2209 stepper motor driver.
+A hardware-agnostic, allocation-free Rust `no_std` driver for the Trinamic TMC2209 stepper motor driver, with an optional experimental ESP32-S3 UART adapter.
 
-**Status:** TMC-00–11 independently software-qualified. Experimental ESP32-S3 adapter: TMC-12B nominal dialogue PASS (20/20 starts); physical transport guarantees remain unqualified. TMC-13 inhibited configuration PASS (5/5 starts, 260 application writes); TMC-14 observed motor motion; TMC-15/16 experimental vibration and operating-point comparisons completed (not a production qualification). TMC-17 acoustic investigation concluded; [TMC-18](https://github.com/iobewi/rust-tmc2209/blob/main/qualification/TMC-18.md) qualified functional velocity control, ramps, reversal and dual-motor commands, with mechanical reservations. [TMC-19D-R1](https://github.com/iobewi/rust-tmc2209/blob/main/qualification/TMC-19.md#final-report-and-closure--tmc-19d-r1) passed functional qualification at 230400 baud (30 starts, 100000 primary endurance operations); this is the IOBEWI bench reference, not a physical production guarantee. Historical executable UART profiles remain unchanged.
+**Status:** preparing version 0.1.0; not published on crates.io. The generic core has software qualification coverage; ESP32-S3 has functional bench evidence within the tested envelope, not physical timing or safety certification.
 
-## Design goals
+## Features
 
-- Stable Rust, no_std, no heap allocation, no unsafe code in this crate.
-- Integer-only calculations with explicit units and checked bounds.
-- One shared UART bus for up to four addressed devices.
-- Bounded transactions, validated responses and verified writes.
-- Complete documented register coverage; irreversible OTP operations isolated.
-- No dependency on a specific MCU or breakout board.
+- Default dependency-free core, independent of any MCU or HAL, with unsafe code forbidden in this crate.
+- Half-duplex UART and a fixed topology of one to four distinct TMC2209 addresses.
+- Typed registers, checked integer conversions, motor configuration profiles and diagnostics.
+- External STEP/DIR and internal VACTUAL velocity commands; StealthChop2 and SpreadCycle configuration.
+- CRC, guarded transactions, IFCNT and applicable readback verification, bounded poll/deadline budgets and explicit recovery without automatic replay.
+- Compact per-address register mirrors distinguishing requested, accepted and observed state.
+- Optional ESP32-S3 adapter using pinned esp-hal and esp-rom-sys dependencies.
 
-See [architecture](docs/architecture.md), [references](docs/references.md) and [qualification plan](https://github.com/iobewi/rust-tmc2209/blob/main/qualification/README.md).
+## Install
 
-See [public API usage](docs/usage.md), [ESP integration](docs/esp-integration.md), and [TMC-13 qualification](https://github.com/iobewi/rust-tmc2209/blob/main/qualification/TMC-13.md), and [TMC-14 qualification](https://github.com/iobewi/rust-tmc2209/blob/main/qualification/TMC-14.md).
+Until the registry release is authorized, use a local checkout as a Cargo path dependency:
 
-## Acoustic behavior on the experimental bench
+```toml
+[dependencies]
+rust-tmc2209 = { path = "../rust-tmc2209" }
+```
 
-**SpreadCycle may produce an audible high-pitched whine during motor operation.**
-On our 12 V BTT TMC2209 V1.3 / 42SHDC3025-24B bench, the local operator heard
-it in all seven tested SpreadCycle trials (5–30 rpm, 200–400 mA requested),
-and in none of the five StealthChop2 trials. A subsequent LEFT reference-only
-check at 300 mA still produced the whistle at 30, 40, 50 and 60 rpm.
-Five single-field changes to
-TOFF, HSTRT or HEND at 10 rpm / 300 mA did not yield an audible improvement.
-No optional tuning profile is recommended. This is an observed acoustic
-limitation of the tested mode and motor/driver combination, not evidence
-of a software defect, nor a universal guarantee of silence in StealthChop2.
-The exact sound source and frequency were not instrumentally established.
-Use StealthChop2 when quiet low-speed operation is the priority, subject
-to the application's own torque and vibration requirements. See
-[TMC-17 results and limitations](https://github.com/iobewi/rust-tmc2209/blob/main/qualification/TMC-17.md#final-report-and-closure).
+After publication of 0.1.0, use `rust-tmc2209 = "0.1.0"` instead. The registry version and docs.rs page are not yet available. No minimum supported Rust version is claimed; the qualified host toolchain is Rust 1.100.1.
 
-## Basic ESP32-S3 example
+## Generic quick start
 
-The [basic example](https://github.com/iobewi/rust-tmc2209/blob/main/examples/esp32-s3/README.md#basic-usage-default-executable)
-is the default `cargo run` executable of the ESP32-S3 example package. It demonstrates
-initialization, configuration and a one-shot velocity command at 230400 baud.
-Build only this example with `cargo +esp build --release --locked --bin basic`
-from `examples/esp32-s3`. Always select the historical probe explicitly
-with `--bin tmc2209-s3-probe`. The generic crate and historical qualification
-executables are unchanged.
+1. Set up compatible power, UART topology and independent ENN/STEP inhibition.
+2. Implement [the bounded UART transport contract](https://github.com/iobewi/rust-tmc2209/blob/main/src/transport.rs) for your hardware; provide justified timing and echo policy.
+3. Construct a `Transport` and `Bus`, initialize the fixed topology, and read IOIN and diagnostics.
+4. Prepare and apply the motor configuration while inhibited.
+5. Authorize motion separately; generate STEP/DIR pulses in the application or write a checked VACTUAL command. On errors, inhibit independently and reconcile state before reinitializing.
+
+See the [generic API guide](docs/usage.md) for Rust examples and the [architecture](docs/architecture.md) for the adapter contract and state model. A successful UART operation does not authorize movement.
+
+## ESP32-S3 quick start
+
+Install the [pinned toolchain](docs/reproducible-builds.md), verify the [wiring and supply requirements](docs/esp-integration.md), and build from the repository's `examples/esp32-s3` directory:
+
+```sh
+cargo +esp build --release --locked --bin basic
+cargo +esp build --release --locked --bin tmc2209-s3-probe
+```
+
+`basic` is the primary example (230400 baud, two addresses, one-shot motion with a fresh BOOT authorization). The read-only IOIN probe must be selected explicitly; its historical default rate is 19200 baud. A build does not flash hardware. The configured runner for `cargo run` does flash and execute, so never use a bare run command for the probe.
+
+See the [ESP32-S3 example guide](https://github.com/iobewi/rust-tmc2209/blob/main/examples/esp32-s3/README.md) for complete prerequisites and binary roles. The nested project is not included in the crate archive.
+
+## Known limitations
+
+See [operating limits](docs/limitations.md) before use, particularly electrical startup, motor alignment after release, StealthChop2 calibration, SpreadCycle acoustic behavior, sequential multi-node commands, and independent hardware stopping. Open-loop commands do not measure mechanical position or guarantee detection of missed steps. Software verification and functional qualification are not safety certification.
 
 ## Development
 
-See [reproducible builds and local packaging](docs/reproducible-builds.md).
-Historical reports and the complete ESP32-S3 project are available in the Git repository; the distributed crate contains autonomous tests and user documentation.
+See [reproducible builds and local packaging](docs/reproducible-builds.md), [contributing](https://github.com/iobewi/rust-tmc2209/blob/main/CONTRIBUTING.md), [changelog](CHANGELOG.md) and [references](docs/references.md). The historical qualification reports remain in the repository.
 
-```sh
-cargo fmt --all --check
-cargo clippy --locked --all-targets -- -D warnings
-cargo test --release --locked
-cargo check --release --locked --target riscv32imafc-unknown-none-elf
-```
+## License
 
-The license and eventual crates.io package name remain to be confirmed. Publishing is disabled in Cargo until that decision is made.
+MIT — Copyright (c) 2026 IOBEWI. See [LICENSE](LICENSE). Dependencies retain their own licenses. The project is independent of Analog Devices/Trinamic and BIGTREETECH.

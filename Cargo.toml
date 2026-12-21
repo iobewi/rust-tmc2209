@@ -4,10 +4,16 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 description = "Hardware-agnostic no_std driver for the TMC2209"
+license = "MIT"
+repository = "https://github.com/iobewi/rust-tmc2209"
+documentation = "https://docs.rs/rust-tmc2209"
+readme = "README.md"
+keywords = ["tmc2209", "motor", "stepper", "uart", "no-std"]
+categories = ["embedded", "hardware-support", "no-std"]
 # Cargo excludes nested packages automatically. Keep repository-only example
 # tests in the Git checkout, but never distribute tests requiring those files.
 include = [
-    "/Cargo.toml", "/Cargo.lock", "/README.md", "/docs/**", "/rust-toolchain.toml",
+    "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE", "/CHANGELOG.md", "/docs/**", "/rust-toolchain.toml",
     "/src/**", "/tests/**",
     "!/tests/basic_session.rs", "!/tests/bench_profiles.rs",
     "!/tests/console_order.rs", "!/tests/motion_plan.rs",

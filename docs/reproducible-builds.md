@@ -55,7 +55,7 @@ checkout, tests debug/release, documents and builds RISC-V, and builds a
 minimal no_std path-dependency consumer. No registry upload occurs.
 
 The Cargo manifest includes the crate sources, lockfile, README, relevant
-documentation and autonomous tests. It excludes historical qualification
+documentation, MIT license, changelog and autonomous tests. It excludes historical qualification
 reports/captures, CI files and nested ESP32-S3 package; the latter remains
 available in the repository. Seven repository-only test files exercise
 the actual example implementation, including its profiles; they remain
@@ -67,4 +67,4 @@ M13/M14 regression is included in both suites.
 Reproducibility means pinned sources, dependency locks and compiler
 versions with equivalent test and linking results. Bit-for-bit ELF
 identity is not guaranteed (absolute paths, debug information and build
-metadata can affect binary digests). No publication settings are changed.
+metadata can affect binary digests). No publication settings are changed. See the [separate release procedure](release.md).

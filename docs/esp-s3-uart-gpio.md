@@ -1,3 +1,5 @@
+> **Historical feasibility design:** this document describes TMC-12A, not the current default adapter. The current entry point and transcript/RX contracts are in [ESP32-S3 integration](esp-integration.md).
+
 # TMC-12A — S3 UART + GPIO feasibility design
 
 Reference candidate: esp-hal 1.1.1, feature unstable, ESP32-S3.

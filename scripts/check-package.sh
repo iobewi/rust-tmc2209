@@ -22,6 +22,10 @@ fi
 test ! -e examples/esp32-s3
 test ! -e qualification
 test -f README.md
+test -f LICENSE
+test -f CHANGELOG.md
+cmp LICENSE "$root/LICENSE"
+grep -Fx 'license = "MIT"' Cargo.toml
 test -f docs/usage.md
 test -f tests/independent_tmc24.rs
 test -f tests/uart_request.rs
@@ -56,6 +60,14 @@ pub fn address() -> rust_tmc2209::address::Address {
     rust_tmc2209::address::Address::new(3).unwrap()
 }
 RUST
+# Compile the actual Markdown Rust snippets as independent modules of
+# the no_std consumer; never execute the example against hardware.
+awk '
+  /^```rust$/ { n++; active=1; print "#[allow(dead_code)] mod snippet_" n " {"; next }
+  /^```$/ && active { active=0; print "}"; next }
+  active { print }
+  END { if (active || n == 0) exit 1 }
+' docs/usage.md >> "$work/consumer/src/lib.rs"
 cd "$work/consumer"
 cargo check --offline
 cargo check --locked
