@@ -42,15 +42,19 @@ or separate license/notice file. The reference documents remain external
 links with fingerprints, as required by [references](../docs/references.md).
 This inventory alone does not establish provenance or redistribution rights
 for every text, code sample or qualification artifact. MIT applies to the
-project's own material; dependency notices remain applicable. The exact
-optional dependency metadata for esp-hal 1.1.1 and esp-rom-sys 0.1.4 and
-the resolved transitive licenses still require verification. The default
+project's own material; dependency notices remain applicable. The two direct optional dependencies declare MIT OR Apache-2.0 in their
+exact release manifests:
+[esp-hal 1.1.1](https://github.com/esp-rs/esp-hal/blob/esp-hal-v1.1.1/esp-hal/Cargo.toml)
+and [esp-rom-sys 0.1.4](https://github.com/esp-rs/esp-hal/blob/esp-rom-sys-v0.1.4/esp-rom-sys/Cargo.toml).
+The resolved transitive licenses and any required notices still need review. The default
 core has no active dependency. The example's separate lock remains in Git
 and is not in the distributed package.
 
-The registry endpoint and exact package page could not be retrieved by the
-available search service. Absence of search results is not proof of name
-availability. No name reservation or upload was attempted.
+The [exact crates.io API endpoint](https://crates.io/api/v1/crates/rust-tmc2209)
+returned `crate rust-tmc2209 does not exist` on 2026-12-21 (read-only
+browser lookup). No existing registration was observed; availability
+remains subject to registry naming/reservation rules and the future release
+check. No name reservation or upload was attempted.
 
 ## Audit disposition register (historical, not new certification)
 
@@ -147,10 +151,10 @@ list from cargo package --list and extracted archive before acceptance.
 
 | Control | Implementation status |
 | --- | --- |
-| A01 | BLOCKED — complete rights and exact optional/transitive dependency license review pending |
+| A01 | BLOCKED — complete rights and transitive dependency license/notice review pending; direct optional release manifests verified |
 | A02 | PASS decision — MIT only; copyright IOBEWI |
 | A03 | Prepared; cargo metadata check pending |
-| A04 | BLOCKED — registry exact-name query unavailable |
+| A04 | PASS observation — exact name absent in registry API on 2026-12-21; recheck before release |
 | B01 | README revised against qualified source; independent review pending |
 | B02 | Generic Markdown snippets submitted to the standalone consumer compile gate; pending execution |
 | B03 | Existing Xtensa examples preserved; matrix pending |
